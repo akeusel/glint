@@ -1,4 +1,8 @@
-//! System-tray UI: a hidden window, a notification icon and a native menu.
+//! System-tray process: a hidden window, a notification icon, a native menu,
+//! and the engine thread that owns the hardware.
+//!
+//! * Left click → settings window (separate process, see `settings.rs`).
+//! * Right click → quick menu.
 //!
 //! The UI thread only edits settings and forwards commands; all USB work lives
 //! on the engine thread, so the menu never freezes.
@@ -6,12 +10,14 @@
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Child, ExitCode};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
-use glint_core::{Effect, Rgb};
+use glint_core::{Effect, Rgb, ZoneMode};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -19,18 +25,24 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TrackPopupMenu, TranslateMessage, HICON,
+    HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::config::Config;
 use crate::engine::{Command, EngineHandle};
+use crate::ipc::{self, DeviceInfo, Inventory};
 use crate::{icon, sys};
 
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_DEVICES_CHANGED: u32 = WM_APP + 2;
 const TRAY_ID: u32 = 1;
+const SAVE_TIMER: usize = 1;
+const SAVE_DELAY_MS: u32 = 400;
+const WM_TIMER: u32 = 0x0113;
+const WM_COPYDATA: u32 = 0x004A;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const PBT_APMSUSPEND: u32 = 0x0004;
 const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
@@ -48,12 +60,16 @@ mod id {
     pub const SPECTRUM: u32 = 8;
     pub const WAVE: u32 = 9;
     pub const OPEN_LOG: u32 = 10;
+    pub const SETTINGS: u32 = 11;
     pub const COLOR: u32 = 100;
     pub const BRIGHTNESS: u32 = 200;
+    /// Per-device / per-zone toggles, indexes into `App::menu_targets`.
+    pub const DYNAMIC: u32 = 1000;
 }
 
-const PRESETS: &[(&str, u32)] = &[
+pub const PRESETS: &[(&str, u32)] = &[
     ("Blanc", 0xFFFFFF),
+    ("Blanc chaud", 0xFFC08A),
     ("Rouge", 0xFF0000),
     ("Orange", 0xFF4000),
     ("Jaune", 0xFFB000),
@@ -66,6 +82,8 @@ const PRESETS: &[(&str, u32)] = &[
 const BRIGHTNESS_STEPS: &[u8] = &[100, 75, 50, 25, 10];
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+static OPEN_SETTINGS: AtomicU32 = AtomicU32::new(0);
+static QUIT: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -76,6 +94,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+/// What a dynamic menu entry toggles.
+enum MenuTarget {
+    Device(String),
+    Zone(String, String),
+}
+
 struct App {
     hwnd: HWND,
     engine: EngineHandle,
@@ -83,8 +107,12 @@ struct App {
     path: PathBuf,
     board: Option<String>,
     icon: HICON,
+    icon_style: icon::Style,
     /// Last solid color picked, reused by "Respiration".
     last_color: Rgb,
+    devices: Arc<Mutex<Vec<DeviceInfo>>>,
+    menu_targets: Vec<MenuTarget>,
+    settings: Option<Child>,
 }
 
 enum Action {
@@ -93,11 +121,44 @@ enum Action {
     Quit,
 }
 
+fn register_messages() {
+    // SAFETY: NUL-terminated strings.
+    unsafe {
+        TASKBAR_CREATED.store(RegisterWindowMessageW(sys::wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+        OPEN_SETTINGS.store(RegisterWindowMessageW(sys::wide(ipc::OPEN_SETTINGS_MESSAGE).as_ptr()), Ordering::Relaxed);
+        QUIT.store(RegisterWindowMessageW(sys::wide(ipc::QUIT_MESSAGE).as_ptr()), Ordering::Relaxed);
+    }
+}
+
+/// Asks a running tray to exit cleanly (lighting handed back to the firmware).
+/// Returns false if Glint is not running.
+pub fn request_quit() -> bool {
+    register_messages();
+    let Some(h) = find_tray() else { return false };
+    // SAFETY: posting a registered message to the tray's window.
+    unsafe { PostMessageW(h, QUIT.load(Ordering::Relaxed), 0, 0) };
+    true
+}
+
+/// Finds the running tray's hidden window.
+pub fn find_tray() -> Option<HWND> {
+    let class = sys::wide(ipc::TRAY_CLASS);
+    // SAFETY: NUL-terminated class name.
+    let h = unsafe { FindWindowW(class.as_ptr(), null()) };
+    (!h.is_null()).then_some(h)
+}
+
 pub fn run() -> ExitCode {
-    let Some(_instance) = sys::single_instance() else {
-        log!("another instance is already running");
+    register_messages();
+    let Some(_instance) = sys::single_instance(r"Local\Glint.SingleInstance.6f1c2a") else {
+        // Already running: launching Glint again opens its settings.
+        if let Some(h) = find_tray() {
+            // SAFETY: posting a registered message to another process's window.
+            unsafe { PostMessageW(h, OPEN_SETTINGS.load(Ordering::Relaxed), 0, 0) };
+        }
         return ExitCode::SUCCESS;
     };
+
     let path = Config::path();
     let (config, config_error) = match Config::load(&path) {
         Ok(c) => (c, None),
@@ -109,19 +170,12 @@ pub fn run() -> ExitCode {
     let board = sys::board_name();
     log!("Glint {} starting (board: {})", env!("CARGO_PKG_VERSION"), board.as_deref().unwrap_or("?"));
 
-    let engine = EngineHandle::spawn(
-        config.effect.clone(),
-        config.brightness_level(),
-        config.fps,
-        config.driver_config(board.clone()),
-    );
-
     // SAFETY: standard window-class / message-loop boilerplate; every string
     // passed to Win32 is NUL-terminated and outlives the call that uses it.
     unsafe {
         let hinstance = GetModuleHandleW(null());
-        let class = sys::wide("GlintTray");
-        let title = sys::wide("Glint");
+        let class = sys::wide(ipc::TRAY_CLASS);
+        let title = sys::wide("Glint (tray)");
         let wc =
             WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinstance, lpszClassName: class.as_ptr(), ..zeroed() };
         RegisterClassW(&wc);
@@ -143,14 +197,47 @@ pub fn run() -> ExitCode {
         );
         if hwnd.is_null() {
             log!("cannot create the tray window");
-            engine.shutdown();
             return ExitCode::FAILURE;
         }
-        TASKBAR_CREATED.store(RegisterWindowMessageW(sys::wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+
+        let devices = Arc::new(Mutex::new(Vec::new()));
+        let engine = {
+            let devices = devices.clone();
+            let hwnd_addr = hwnd as usize;
+            EngineHandle::spawn(
+                config.scene(),
+                config.fps,
+                config.driver_config(board.clone()),
+                Box::new(move |list: Vec<DeviceInfo>| {
+                    if let Err(e) = (Inventory { devices: list.clone() }).save() {
+                        log!("cannot write the device inventory: {e}");
+                    }
+                    if let Ok(mut d) = devices.lock() {
+                        *d = list;
+                    }
+                    // SAFETY: PostMessage is thread-safe; the window outlives the engine.
+                    PostMessageW(hwnd_addr as HWND, WM_DEVICES_CHANGED, 0, 0);
+                }),
+            )
+        };
 
         let last_color = config.effect.color().unwrap_or(Rgb::WHITE);
-        let icon = icon::create(icon::Style::for_effect(&config.effect));
-        APP.with(|a| *a.borrow_mut() = Some(App { hwnd, engine, config, path, board, icon, last_color }));
+        let icon_style = icon::Style::for_effect(&config.effect);
+        let icon = icon::create(icon_style);
+        let app = App {
+            hwnd,
+            engine,
+            config,
+            path,
+            board,
+            icon,
+            icon_style,
+            last_color,
+            devices,
+            menu_targets: Vec::new(),
+            settings: None,
+        };
+        APP.with(|a| *a.borrow_mut() = Some(app));
         with_app(|a| {
             a.add_icon();
             if let Some(e) = config_error {
@@ -170,10 +257,42 @@ pub fn run() -> ExitCode {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TRAY => {
-            if matches!(lp as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
-                show_menu(hwnd);
+            match lp as u32 {
+                WM_LBUTTONUP => {
+                    with_app(App::open_settings);
+                }
+                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
+                _ => {}
             }
             0
+        }
+        WM_DEVICES_CHANGED => {
+            with_app(|a| a.update_tip());
+            0
+        }
+        WM_TIMER if wp == SAVE_TIMER => {
+            // SAFETY: our own window and timer.
+            unsafe { KillTimer(hwnd, SAVE_TIMER) };
+            with_app(|a| a.save());
+            0
+        }
+        WM_COPYDATA => {
+            // SAFETY: for WM_COPYDATA, lParam points to a COPYDATASTRUCT valid
+            // for the duration of the call.
+            let cds = unsafe { &*(lp as *const COPYDATASTRUCT) };
+            if cds.dwData != ipc::COPYDATA_SET_CONFIG || cds.lpData.is_null() {
+                return 0;
+            }
+            // SAFETY: the sender guarantees `cbData` readable bytes at `lpData`.
+            let bytes = unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) };
+            let applied = std::str::from_utf8(bytes)
+                .map_err(|e| e.to_string())
+                .and_then(Config::parse)
+                .map(|cfg| with_app(|a| a.apply_config(cfg)));
+            if let Err(e) = &applied {
+                log!("settings window sent an invalid config: {e}");
+            }
+            LRESULT::from(applied.is_ok())
         }
         WM_POWERBROADCAST => {
             match wp as u32 {
@@ -196,6 +315,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             with_app(|a| a.add_icon()); // Explorer restarted
+            0
+        }
+        m if m != 0 && m == QUIT.load(Ordering::Relaxed) => {
+            quit(hwnd);
+            0
+        }
+        m if m != 0 && m == OPEN_SETTINGS.load(Ordering::Relaxed) => {
+            with_app(App::open_settings);
             0
         }
         // SAFETY: forwarding the exact arguments we received.
@@ -226,7 +353,7 @@ fn show_menu(hwnd: HWND) {
         Some(Action::PickColor(initial)) => {
             // Modal dialog: must run with the app state *not* borrowed.
             if let Some(color) = sys::choose_color(hwnd, initial) {
-                with_app(|a| a.apply_effect(Effect::Static { color }));
+                with_app(|a| a.set_effect(Effect::Static { color }));
             }
         }
         Some(Action::Quit) => quit(hwnd),
@@ -235,7 +362,10 @@ fn show_menu(hwnd: HWND) {
 }
 
 fn quit(hwnd: HWND) {
-    let Some(app) = APP.with(|a| a.borrow_mut().take()) else { return };
+    let Some(mut app) = APP.with(|a| a.borrow_mut().take()) else { return };
+    if let Some(mut child) = app.settings.take() {
+        let _ = child.kill();
+    }
     app.remove_icon();
     app.engine.shutdown(); // hands lighting back to the firmware
                            // SAFETY: our window, destroyed once.
@@ -245,7 +375,7 @@ fn quit(hwnd: HWND) {
     }
 }
 
-fn effect_label(e: &Effect) -> String {
+pub fn effect_label(e: &Effect) -> String {
     match e {
         Effect::Off => "Éteint".into(),
         Effect::Static { color } => PRESETS
@@ -285,7 +415,7 @@ impl App {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icon;
-        let devices = self.engine.status.lock().map(|s| s.len()).unwrap_or(0);
+        let devices = self.devices.lock().map(|s| s.len()).unwrap_or(0);
         let tip = format!("Glint – {} · {devices} périphérique(s)", effect_label(&self.config.effect));
         sys::copy_wide(&mut d.szTip, &tip);
         d
@@ -297,6 +427,12 @@ impl App {
         unsafe { Shell_NotifyIconW(NIM_ADD, &d) };
     }
 
+    fn update_tip(&self) {
+        let d = self.notify_data();
+        // SAFETY: as above.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    }
+
     fn remove_icon(&self) {
         let d = self.notify_data();
         // SAFETY: as above.
@@ -304,15 +440,18 @@ impl App {
     }
 
     fn refresh_icon(&mut self) {
+        let style = icon::Style::for_effect(&self.config.effect);
+        if style == self.icon_style {
+            self.update_tip();
+            return;
+        }
+        self.icon_style = style;
         let old = self.icon;
-        self.icon = icon::create(icon::Style::for_effect(&self.config.effect));
-        let d = self.notify_data();
-        // SAFETY: `old` is no longer referenced once the shell has the new icon.
-        unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &d);
-            if !old.is_null() {
-                DestroyIcon(old);
-            }
+        self.icon = icon::create(style);
+        self.update_tip();
+        if !old.is_null() {
+            // SAFETY: the shell now holds the new icon; the old one is unused.
+            unsafe { DestroyIcon(old) };
         }
     }
 
@@ -326,39 +465,56 @@ impl App {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
 
+    /// Starts the settings window. If one is already open, the new process
+    /// focuses it and exits (see `settings::run`).
+    fn open_settings(&mut self) {
+        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("settings").spawn()) {
+            Ok(child) => self.settings = Some(child),
+            Err(e) => log!("cannot open the settings window: {e}"),
+        }
+    }
+
     fn save(&self) {
         if let Err(e) = self.config.save(&self.path) {
             log!("cannot save {}: {e}", self.path.display());
         }
     }
 
-    fn apply_effect(&mut self, effect: Effect) {
-        if let Some(c) = effect.color() {
-            self.last_color = c;
-        }
-        self.config.effect = effect.clone();
-        self.engine.send(Command::SetEffect(effect));
+    /// Pushes the current config to the engine, saves it and updates the icon.
+    fn commit(&mut self) {
+        self.engine.send(Command::SetScene(self.config.scene()));
         self.save();
         self.refresh_icon();
     }
 
+    /// Applies a config sent by the settings window. Saving is debounced: a
+    /// slider drag sends dozens of configs per second.
+    fn apply_config(&mut self, new: Config) {
+        if new.fps != self.config.fps {
+            self.engine.send(Command::SetFps(new.fps));
+        }
+        self.engine.send(Command::Reconfigure(new.driver_config(self.board.clone())));
+        if let Some(c) = new.effect.color() {
+            self.last_color = c;
+        }
+        self.config = new;
+        self.engine.send(Command::SetScene(self.config.scene()));
+        // SAFETY: our own window; re-arming an existing timer just resets it.
+        unsafe { SetTimer(self.hwnd, SAVE_TIMER, SAVE_DELAY_MS, None) };
+        self.refresh_icon();
+    }
+
+    fn set_effect(&mut self, effect: Effect) {
+        if let Some(c) = effect.color() {
+            self.last_color = c;
+        }
+        self.config.effect = effect;
+        self.commit();
+    }
+
     fn reload(&mut self) {
         match Config::load(&self.path) {
-            Ok(new) => {
-                let old_drivers = self.config.driver_config(self.board.clone());
-                let new_drivers = new.driver_config(self.board.clone());
-                self.engine.send(Command::SetBrightness(new.brightness_level()));
-                self.engine.send(Command::SetFps(new.fps));
-                self.engine.send(Command::SetEffect(new.effect.clone()));
-                if new_drivers != old_drivers {
-                    self.engine.send(Command::Reconfigure(new_drivers));
-                }
-                if let Some(c) = new.effect.color() {
-                    self.last_color = c;
-                }
-                self.config = new;
-                self.refresh_icon();
-            }
+            Ok(new) => self.apply_config(new),
             Err(e) => {
                 log!("reload: {e}");
                 self.balloon("Configuration invalide", &e);
@@ -366,28 +522,21 @@ impl App {
         }
     }
 
-    fn build_menu(&self) -> HMENU {
-        let e = &self.config.effect;
-        let devices = self.engine.status.lock().map(|s| s.clone()).unwrap_or_default();
+    fn build_menu(&mut self) -> HMENU {
+        let e = self.config.effect.clone();
+        let devices = self.devices.lock().map(|s| s.clone()).unwrap_or_default();
+        self.menu_targets.clear();
         // SAFETY: every handle comes from CreatePopupMenu; submenus are owned
         // by their parent and destroyed with it.
         unsafe {
             let menu = CreatePopupMenu();
-            append(menu, MF_STRING | MF_GRAYED, 0, concat!("Glint ", env!("CARGO_PKG_VERSION")));
-
-            let dev_menu = CreatePopupMenu();
-            if devices.is_empty() {
-                append(dev_menu, MF_STRING | MF_GRAYED, 0, "Aucun périphérique détecté");
-            }
-            for d in &devices {
-                append(dev_menu, MF_STRING | MF_GRAYED, 0, d);
-            }
-            append(menu, MF_POPUP, dev_menu as usize, &format!("Périphériques ({})", devices.len()));
+            append(menu, MF_STRING, id::SETTINGS as usize, "Ouvrir Glint…");
+            SetMenuDefaultItem(menu, id::SETTINGS, 0);
             append(menu, MF_SEPARATOR, 0, "");
 
             let colors = CreatePopupMenu();
             for (i, &(name, hex)) in PRESETS.iter().enumerate() {
-                let on = matches!(e, Effect::Static { color } if *color == Rgb::from_u32(hex));
+                let on = matches!(e, Effect::Static { color } if color == Rgb::from_u32(hex));
                 append(colors, MF_STRING | checked(on), (id::COLOR + i as u32) as usize, name);
             }
             append(colors, MF_SEPARATOR, 0, "");
@@ -401,8 +550,7 @@ impl App {
             );
             append(menu, MF_STRING | checked(matches!(e, Effect::Spectrum { .. })), id::SPECTRUM as usize, "Spectre");
             append(menu, MF_STRING | checked(matches!(e, Effect::Wave { .. })), id::WAVE as usize, "Vague arc-en-ciel");
-            append(menu, MF_STRING | checked(matches!(e, Effect::Off)), id::OFF as usize, "Éteindre");
-            append(menu, MF_SEPARATOR, 0, "");
+            append(menu, MF_STRING | checked(matches!(e, Effect::Off)), id::OFF as usize, "Tout éteindre");
 
             let bright = CreatePopupMenu();
             for (i, &b) in BRIGHTNESS_STEPS.iter().enumerate() {
@@ -412,13 +560,42 @@ impl App {
             append(menu, MF_POPUP, bright as usize, &format!("Luminosité ({} %)", self.config.brightness));
             append(menu, MF_SEPARATOR, 0, "");
 
+            let dev_menu = CreatePopupMenu();
+            if devices.is_empty() {
+                append(dev_menu, MF_STRING | MF_GRAYED, 0, "Aucun périphérique détecté");
+            }
+            for d in &devices {
+                let settings = self.config.devices.get(&d.id).cloned().unwrap_or_default();
+                let sub = CreatePopupMenu();
+                append(
+                    sub,
+                    MF_STRING | checked(settings.enabled),
+                    self.target(MenuTarget::Device(d.id.clone())),
+                    "Allumé",
+                );
+                append(sub, MF_SEPARATOR, 0, "");
+                let zone_flags = if settings.enabled { 0 } else { MF_GRAYED };
+                for z in &d.zones {
+                    let mode = settings.zone(&z.name);
+                    let label = match mode {
+                        ZoneMode::Custom(_) => format!("{} (effet propre)", z.name),
+                        _ => z.name.clone(),
+                    };
+                    let target = self.target(MenuTarget::Zone(d.id.clone(), z.name.clone()));
+                    append(sub, MF_STRING | zone_flags | checked(*mode != ZoneMode::Off), target, &label);
+                }
+                append(dev_menu, MF_POPUP | checked(settings.enabled), sub as usize, &d.name);
+            }
+            append(menu, MF_POPUP, dev_menu as usize, &format!("Périphériques ({})", devices.len()));
+            append(menu, MF_SEPARATOR, 0, "");
+
             append(
                 menu,
                 MF_STRING | checked(sys::autostart_enabled()),
                 id::AUTOSTART as usize,
                 "Démarrer avec Windows",
             );
-            append(menu, MF_STRING, id::OPEN_CONFIG as usize, "Ouvrir la configuration");
+            append(menu, MF_STRING, id::OPEN_CONFIG as usize, "Ouvrir le fichier de configuration");
             append(menu, MF_STRING, id::RELOAD as usize, "Recharger la configuration");
             append(menu, MF_STRING, id::OPEN_LOG as usize, "Ouvrir le journal");
             append(menu, MF_SEPARATOR, 0, "");
@@ -427,14 +604,37 @@ impl App {
         }
     }
 
+    /// Registers a dynamic menu target and returns its command id.
+    fn target(&mut self, t: MenuTarget) -> usize {
+        self.menu_targets.push(t);
+        (id::DYNAMIC as usize) + self.menu_targets.len() - 1
+    }
+
+    fn toggle(&mut self, index: usize) {
+        match self.menu_targets.get(index) {
+            Some(MenuTarget::Device(dev)) => {
+                let d = self.config.device_mut(dev);
+                d.enabled = !d.enabled;
+            }
+            Some(MenuTarget::Zone(dev, zone)) => {
+                let d = self.config.device_mut(dev);
+                let next = if *d.zone(zone) == ZoneMode::Off { ZoneMode::Global } else { ZoneMode::Off };
+                d.set_zone(zone, next);
+            }
+            None => return,
+        }
+        self.commit();
+    }
+
     fn on_command(&mut self, cmd: u32) -> Action {
         match cmd {
             id::QUIT => return Action::Quit,
+            id::SETTINGS => self.open_settings(),
             id::CUSTOM_COLOR => return Action::PickColor(self.last_color),
-            id::OFF => self.apply_effect(Effect::Off),
-            id::BREATHING => self.apply_effect(Effect::breathing(self.last_color)),
-            id::SPECTRUM => self.apply_effect(Effect::spectrum()),
-            id::WAVE => self.apply_effect(Effect::wave()),
+            id::OFF => self.set_effect(Effect::Off),
+            id::BREATHING => self.set_effect(Effect::breathing(self.last_color)),
+            id::SPECTRUM => self.set_effect(Effect::spectrum()),
+            id::WAVE => self.set_effect(Effect::wave()),
             id::AUTOSTART => {
                 if let Err(e) = sys::set_autostart(!sys::autostart_enabled()) {
                     log!("autostart: {e}");
@@ -444,14 +644,13 @@ impl App {
             id::OPEN_LOG => sys::open_file(&Config::dir().join("glint.log")),
             id::RELOAD => self.reload(),
             c if (id::COLOR..id::COLOR + PRESETS.len() as u32).contains(&c) => {
-                let color = Rgb::from_u32(PRESETS[(c - id::COLOR) as usize].1);
-                self.apply_effect(Effect::Static { color });
+                self.set_effect(Effect::Static { color: Rgb::from_u32(PRESETS[(c - id::COLOR) as usize].1) });
             }
             c if (id::BRIGHTNESS..id::BRIGHTNESS + BRIGHTNESS_STEPS.len() as u32).contains(&c) => {
                 self.config.brightness = BRIGHTNESS_STEPS[(c - id::BRIGHTNESS) as usize];
-                self.engine.send(Command::SetBrightness(self.config.brightness_level()));
-                self.save();
+                self.commit();
             }
+            c if c >= id::DYNAMIC => self.toggle((c - id::DYNAMIC) as usize),
             _ => {}
         }
         Action::None

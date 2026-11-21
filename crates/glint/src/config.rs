@@ -1,10 +1,14 @@
 //! User settings, stored as TOML in `%APPDATA%\Glint\config.toml`.
+//!
+//! The tray process is the only writer while it runs; the settings window
+//! sends it a whole new `Config` (see `ipc.rs`).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use glint_core::{Effect, Rgb};
+use glint_core::{DeviceScene, Effect, Rgb, Scene};
 use glint_drivers::DriverConfig;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +21,8 @@ pub struct Config {
     pub fps: u8,
     pub effect: Effect,
     pub gigabyte: GigabyteConfig,
+    /// Per-device overrides, by device id (`VID:PID`).
+    pub devices: BTreeMap<String, DeviceScene>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +39,7 @@ impl Default for Config {
             fps: 30,
             effect: Effect::Static { color: Rgb::WHITE },
             gigabyte: GigabyteConfig::default(),
+            devices: BTreeMap::new(),
         }
     }
 }
@@ -42,6 +49,15 @@ impl Default for GigabyteConfig {
         Self { argb_leds: [120, 120] }
     }
 }
+
+const HEADER: &str = "\
+# Glint – configuration.
+# Modifiable à la main, puis menu « Recharger la configuration ».
+#
+# effect.type : off | static | breathing | spectrum | wave
+# [devices.\"VID:PID\"]          enabled, white_point (balance des blancs)
+# [devices.\"VID:PID\".zones]    \"Nom de zone\" = \"global\" | \"off\" | { type = …, … }
+";
 
 impl Config {
     pub const MAX_FPS: u8 = 120;
@@ -59,7 +75,7 @@ impl Config {
     /// A broken file is reported and left untouched (defaults are used).
     pub fn load(path: &Path) -> Result<Self, String> {
         match fs::read_to_string(path) {
-            Ok(text) => toml::from_str::<Self>(&text).map(Self::sanitized).map_err(|e| e.to_string()),
+            Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let cfg = Self::default();
                 cfg.save(path).map_err(|e| e.to_string())?;
@@ -69,18 +85,24 @@ impl Config {
         }
     }
 
+    pub fn parse(text: &str) -> Result<Self, String> {
+        toml::from_str::<Self>(text).map(Self::sanitized).map_err(|e| e.to_string())
+    }
+
+    pub fn to_toml(&self) -> String {
+        let mut tidy = self.clone();
+        tidy.devices.retain(|_, d| *d != DeviceScene::default());
+        // Serialising plain data cannot fail.
+        toml::to_string_pretty(&tidy).unwrap_or_default()
+    }
+
     /// Atomic save: write a temp file, then rename over the old one.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let body = toml::to_string_pretty(self).map_err(io::Error::other)?;
-        let text = format!(
-            "# Glint – configuration. Modifiable à la main ; menu « Recharger » pour appliquer.\n\
-             # effect.type : off | static | breathing | spectrum | wave\n\n{body}"
-        );
         let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text)?;
+        fs::write(&tmp, format!("{HEADER}\n{}", self.to_toml()))?;
         fs::rename(&tmp, path)
     }
 
@@ -98,25 +120,62 @@ impl Config {
         ((u16::from(self.brightness.min(100)) * 255 + 50) / 100) as u8
     }
 
+    pub fn scene(&self) -> Scene {
+        let mut scene =
+            Scene { effect: self.effect.clone(), brightness: self.brightness_level(), devices: self.devices.clone() };
+        scene.prune();
+        scene
+    }
+
     pub fn driver_config(&self, board: Option<String>) -> DriverConfig {
         DriverConfig { fusion2_strip_leds: self.gigabyte.argb_leds, board }
+    }
+
+    pub fn device_mut(&mut self, id: &str) -> &mut DeviceScene {
+        self.devices.entry(id.to_owned()).or_default()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glint_core::ZoneMode;
 
     #[test]
     fn round_trips_through_toml() {
-        let c = Config { effect: Effect::Wave { period_ms: 3000, scale: 2.0 }, ..Config::default() };
-        let text = toml::to_string_pretty(&c).unwrap();
-        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+        let mut c = Config { effect: Effect::Wave { period_ms: 3000, scale: 2.0 }, ..Config::default() };
+        let d = c.device_mut("048D:5702");
+        d.white_point = Rgb::new(255, 210, 170);
+        d.set_zone("ARGB 1", ZoneMode::Off);
+        d.set_zone("ARGB 2", ZoneMode::Custom(Effect::breathing(Rgb::new(0, 0, 255))));
+        c.device_mut("1038:1642").enabled = false;
+        let text = c.to_toml();
+        assert_eq!(Config::parse(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn default_devices_are_not_written() {
+        let mut c = Config::default();
+        c.device_mut("046D:C08B");
+        assert!(!c.to_toml().contains("046D"));
+    }
+
+    #[test]
+    fn hand_written_zones() {
+        let c = Config::parse(
+            "[devices.\"048D:5702\".zones]\n\"ARGB 1\" = \"off\"\n\"ARGB 2\" = { type = \"static\", color = \"#00FF00\" }\n",
+        )
+        .unwrap();
+        let d = &c.devices["048D:5702"];
+        assert_eq!(d.zone("ARGB 1"), &ZoneMode::Off);
+        assert_eq!(d.zone("ARGB 2"), &ZoneMode::Custom(Effect::Static { color: Rgb::new(0, 255, 0) }));
+        assert_eq!(d.zone("LED 1"), &ZoneMode::Global);
+        assert!(d.enabled);
     }
 
     #[test]
     fn partial_files_use_defaults() {
-        let c: Config = toml::from_str("[effect]\ntype = \"breathing\"\ncolor = \"#FF0000\"\n").unwrap();
+        let c = Config::parse("[effect]\ntype = \"breathing\"\ncolor = \"#FF0000\"\n").unwrap();
         assert_eq!(c.effect, Effect::Breathing { color: Rgb::new(255, 0, 0), period_ms: 4000 });
         assert_eq!(c.fps, 30);
         assert_eq!(c.gigabyte.argb_leds, [120, 120]);
@@ -124,8 +183,7 @@ mod tests {
 
     #[test]
     fn sanitizes_values() {
-        let c: Config = toml::from_str("brightness = 250\nfps = 0\n").unwrap();
-        let c = c.sanitized();
+        let c = Config::parse("brightness = 250\nfps = 0\n").unwrap();
         assert_eq!((c.brightness, c.fps), (100, 1));
         assert_eq!(c.brightness_level(), 255);
         assert_eq!(Config { brightness: 50, ..Config::default() }.brightness_level(), 128);
@@ -133,6 +191,6 @@ mod tests {
 
     #[test]
     fn rejects_bad_colors() {
-        assert!(toml::from_str::<Config>("[effect]\ntype = \"static\"\ncolor = \"rouge\"\n").is_err());
+        assert!(Config::parse("[effect]\ntype = \"static\"\ncolor = \"rouge\"\n").is_err());
     }
 }

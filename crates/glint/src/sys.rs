@@ -56,9 +56,9 @@ impl Drop for InstanceGuard {
     }
 }
 
-/// `None` if another Glint tray instance is already running in this session.
-pub fn single_instance() -> Option<InstanceGuard> {
-    let name = wide(r"Local\Glint.SingleInstance.6f1c2a");
+/// `None` if another process already holds the named mutex `name` in this session.
+pub fn single_instance(name: &str) -> Option<InstanceGuard> {
+    let name = wide(name);
     // SAFETY: `name` is NUL-terminated.
     let h = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;

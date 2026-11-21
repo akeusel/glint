@@ -2,6 +2,11 @@
 //!
 //! No network code, no telemetry, no background services: one small exe,
 //! a tray icon, and a render thread that sleeps whenever the scene is static.
+//!
+//! Modes (same exe):
+//! * `glint`            tray + engine (always on, tiny)
+//! * `glint settings`   settings window (separate process, exits when closed)
+//! * `glint <command>`  CLI, see `cli.rs`
 
 // Release builds are GUI apps (no console window); the CLI re-attaches to the
 // parent console when arguments are given.
@@ -13,6 +18,7 @@ macro_rules! log {
 }
 
 mod config;
+mod ipc;
 mod logging;
 
 #[cfg(windows)]
@@ -21,6 +27,8 @@ mod cli;
 mod engine;
 #[cfg(windows)]
 mod icon;
+#[cfg(windows)]
+mod settings;
 #[cfg(windows)]
 mod sys;
 #[cfg(windows)]
@@ -31,10 +39,15 @@ use std::process::ExitCode;
 #[cfg(windows)]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let log_file = config::Config::dir().join("glint.log");
     match args.split_first() {
         None => {
-            logging::init(&config::Config::dir().join("glint.log"));
+            logging::init(&log_file);
             tray::run()
+        }
+        Some((cmd, [])) if cmd == "settings" => {
+            logging::init(&log_file);
+            settings::run()
         }
         Some((cmd, rest)) => {
             sys::attach_console();

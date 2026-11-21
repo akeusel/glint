@@ -23,6 +23,8 @@ Usage :
   glint color <#RRGGBB>  applique une couleur fixe à tous les périphériques
   glint off              éteint toutes les LED
   glint identify         aide à compter les LED des prises ARGB (blocs de 10 couleurs)
+  glint settings         ouvre la fenêtre de réglages
+  glint quit             ferme Glint proprement
   glint --version       affiche la version
 ";
 
@@ -35,6 +37,7 @@ pub fn run(cmd: &str, args: &[String]) -> ExitCode {
         },
         ("off", []) => paint(&Effect::Off),
         ("identify", []) => identify(),
+        ("quit", []) => quit(),
         ("-V" | "--version" | "version", []) => {
             println!("glint {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -45,6 +48,22 @@ pub fn run(cmd: &str, args: &[String]) -> ExitCode {
         }
         _ => fail(&format!("commande inconnue : {cmd}\n\n{HELP}")),
     }
+}
+
+/// Closes the running tray and waits (up to 5 s) for it to be gone.
+fn quit() -> ExitCode {
+    if !crate::tray::request_quit() {
+        println!("Glint n'est pas lancé.");
+        return ExitCode::SUCCESS;
+    }
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if crate::tray::find_tray().is_none() {
+            println!("Glint fermé.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    fail("Glint ne s'est pas fermé à temps.")
 }
 
 fn fail(msg: &str) -> ExitCode {

@@ -7,12 +7,13 @@
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use glint_core::{Device, Effect, Led, Rgb};
+use glint_core::{Device, Led, Rgb, Scene};
 use glint_drivers::{DeviceKey, DriverConfig};
+
+use crate::ipc::{DeviceInfo, ZoneInfo};
 
 /// Windows sends hot-plug notifications in bursts: wait for things to settle.
 const RESCAN_DEBOUNCE: Duration = Duration::from_millis(1500);
@@ -24,9 +25,7 @@ const RETRY_MAX: Duration = Duration::from_secs(120);
 const MAX_FAILURES: u32 = 3;
 
 pub enum Command {
-    SetEffect(Effect),
-    /// 0–255.
-    SetBrightness(u8),
+    SetScene(Scene),
     SetFps(u8),
     /// Re-open every device with new driver settings.
     Reconfigure(DriverConfig),
@@ -40,27 +39,25 @@ pub enum Command {
     Shutdown(Sender<()>),
 }
 
-/// Live list of device names, shared with the UI.
-pub type Status = Arc<Mutex<Vec<String>>>;
+/// Called (on the engine thread) whenever the set of open devices changes.
+pub type DevicesChanged = Box<dyn Fn(Vec<DeviceInfo>) + Send>;
 
 pub struct EngineHandle {
     tx: Sender<Command>,
     thread: Option<JoinHandle<()>>,
-    pub status: Status,
 }
 
 impl EngineHandle {
-    pub fn spawn(effect: Effect, brightness: u8, fps: u8, drivers: DriverConfig) -> Self {
+    pub fn spawn(scene: Scene, fps: u8, drivers: DriverConfig, on_devices: DevicesChanged) -> Self {
         let (tx, rx) = mpsc::channel();
-        let status = Status::default();
         let engine = Engine {
             rx,
             slots: Vec::new(),
-            effect,
-            brightness,
+            animated: scene.is_animated(),
+            scene,
             frame: frame_duration(fps),
             drivers,
-            status: status.clone(),
+            on_devices,
             start: Instant::now(),
             suspended: false,
             dirty: true,
@@ -72,7 +69,7 @@ impl EngineHandle {
             .name("glint-engine".into())
             .spawn(move || engine.run())
             .expect("failed to spawn the engine thread");
-        Self { tx, thread: Some(thread), status }
+        Self { tx, thread: Some(thread) }
     }
 
     pub fn send(&self, cmd: Command) {
@@ -98,6 +95,7 @@ fn frame_duration(fps: u8) -> Duration {
 
 struct Slot {
     key: DeviceKey,
+    id: String,
     dev: Box<dyn Device>,
     leds: Vec<Led>,
     buf: Vec<Rgb>,
@@ -107,11 +105,11 @@ struct Slot {
 struct Engine {
     rx: Receiver<Command>,
     slots: Vec<Slot>,
-    effect: Effect,
-    brightness: u8,
+    scene: Scene,
+    animated: bool,
     frame: Duration,
     drivers: DriverConfig,
-    status: Status,
+    on_devices: DevicesChanged,
     start: Instant,
     suspended: bool,
     dirty: bool,
@@ -150,7 +148,7 @@ impl Engine {
                 }
                 self.scan();
             }
-            if self.dirty || (self.effect.is_animated() && now >= next_frame) {
+            if self.dirty || (self.animated && now >= next_frame) {
                 self.dirty = false;
                 self.render(false);
                 next_frame += self.frame;
@@ -168,8 +166,7 @@ impl Engine {
         } else if self.dirty {
             Some(Instant::now())
         } else {
-            let frame = self.effect.is_animated().then_some(next_frame);
-            [frame, self.rescan_at].into_iter().flatten().min()
+            [self.animated.then_some(next_frame), self.rescan_at].into_iter().flatten().min()
         };
         match wake {
             None => self.rx.recv().map_or(Wake::Disconnected, Wake::Command),
@@ -183,19 +180,18 @@ impl Engine {
 
     fn handle(&mut self, cmd: Command) {
         match cmd {
-            Command::SetEffect(e) => {
-                self.effect = e;
-                self.dirty = true;
-            }
-            Command::SetBrightness(b) => {
-                self.brightness = b;
+            Command::SetScene(scene) => {
+                self.animated = scene.is_animated();
+                self.scene = scene;
                 self.dirty = true;
             }
             Command::SetFps(fps) => self.frame = frame_duration(fps),
             Command::Reconfigure(cfg) => {
-                self.drivers = cfg;
-                self.slots.clear();
-                self.scan();
+                if cfg != self.drivers {
+                    self.drivers = cfg;
+                    self.slots.clear();
+                    self.scan();
+                }
             }
             Command::Rescan => {
                 self.refresh_pending = true;
@@ -206,7 +202,7 @@ impl Engine {
             Command::Resume => {
                 self.suspended = false;
                 self.slots.clear(); // USB was reset: every handle is stale
-                self.publish_status();
+                self.publish_devices();
                 self.retry_delay = RETRY_AFTER_FAILURE;
                 self.schedule_rescan(RESCAN_DEBOUNCE);
             }
@@ -223,13 +219,15 @@ impl Engine {
     fn scan(&mut self) {
         let open: HashSet<DeviceKey> = self.slots.iter().map(|s| s.key).collect();
         let mut failed = false;
+        let mut added = false;
         for (key, res) in glint_drivers::detect(&self.drivers, |k| open.contains(&k)) {
             match res {
                 Ok(dev) => {
                     let leds: Vec<Led> = dev.zones().iter().flat_map(|z| z.leds.iter().copied()).collect();
                     log!("device {key}: {} ({} LEDs)", dev.name(), leds.len());
-                    self.slots.push(Slot { key, buf: vec![Rgb::BLACK; leds.len()], leds, dev, failures: 0 });
-                    self.dirty = true;
+                    let buf = vec![Rgb::BLACK; leds.len()];
+                    self.slots.push(Slot { key, id: key.to_string(), buf, leds, dev, failures: 0 });
+                    added = true;
                 }
                 Err(e) => {
                     log!("device {key}: {e}");
@@ -245,7 +243,10 @@ impl Engine {
         } else {
             self.retry_delay = RETRY_AFTER_FAILURE;
         }
-        self.publish_status();
+        if added || open.is_empty() {
+            self.dirty = true;
+            self.publish_devices();
+        }
     }
 
     /// Repaints every open device from scratch and drops the ones that are gone
@@ -262,12 +263,7 @@ impl Engine {
         let t = self.start.elapsed().as_millis() as u64;
         let mut lost = false;
         for s in &mut self.slots {
-            self.effect.render(t, &s.leds, &mut s.buf);
-            if self.brightness != 255 {
-                for c in &mut s.buf {
-                    *c = c.scale(self.brightness);
-                }
-            }
+            self.scene.render(&s.id, s.dev.zones(), &s.leds, t, &mut s.buf);
             match s.dev.write(&s.buf) {
                 Ok(()) => s.failures = 0,
                 Err(e) => {
@@ -282,7 +278,7 @@ impl Engine {
             if self.rescan_at.is_none() {
                 self.rescan_at = Some(Instant::now() + RETRY_AFTER_FAILURE);
             }
-            self.publish_status();
+            self.publish_devices();
         }
     }
 
@@ -295,11 +291,17 @@ impl Engine {
         self.slots.clear();
     }
 
-    fn publish_status(&self) {
-        let names = self.slots.iter().map(|s| s.dev.name().to_owned()).collect();
-        if let Ok(mut st) = self.status.lock() {
-            *st = names;
-        }
+    fn publish_devices(&self) {
+        let list = self
+            .slots
+            .iter()
+            .map(|s| DeviceInfo {
+                id: s.id.clone(),
+                name: s.dev.name().to_owned(),
+                zones: s.dev.zones().iter().map(|z| ZoneInfo { name: z.name.clone(), leds: z.len() }).collect(),
+            })
+            .collect();
+        (self.on_devices)(list);
     }
 }
 

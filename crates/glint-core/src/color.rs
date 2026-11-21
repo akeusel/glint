@@ -33,14 +33,20 @@ impl Rgb {
     /// Scales every channel by `level / 255` (integer math, rounded).
     #[inline]
     pub fn scale(self, level: u8) -> Self {
+        if level == 255 {
+            return self;
+        }
+        self.scale_channels(level, level, level)
+    }
+
+    /// Scales each channel by its own `gain / 255`.
+    #[inline]
+    pub fn scale_channels(self, r: u8, g: u8, b: u8) -> Self {
         #[inline]
         fn s(c: u8, l: u8) -> u8 {
             ((c as u16 * l as u16 + 127) / 255) as u8
         }
-        if level == 255 {
-            return self;
-        }
-        Self::new(s(self.r, level), s(self.g, level), s(self.b, level))
+        Self::new(s(self.r, r), s(self.g, g), s(self.b, b))
     }
 
     /// Scales every channel by `f` in `[0, 1]`.

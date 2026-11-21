@@ -2,33 +2,58 @@
 
 ```
 crates/
-  glint-core      pure types: Rgb, Zone/Led, Device trait, FrameCache, Effect   (no I/O, no unsafe)
-  glint-hid       Hid trait + Win32 backend (cfgmgr32 + hid.dll) + MockHid     (the only FFI for devices)
-  glint-drivers   fusion2 / hidpp / apex drivers, generic over Hid, + registry  (protocol logic, unit-tested)
-  glint           the app: engine thread, config, tray UI, CLI                 (Windows glue)
+  glint-core      pure types: Rgb, Zone/Led, Device trait, FrameCache, Effect, Scene   (no I/O, no unsafe)
+  glint-hid       Hid trait + Win32 backend (cfgmgr32 + hid.dll) + MockHid            (the only FFI for devices)
+  glint-drivers   fusion2 / hidpp / apex drivers, generic over Hid, + registry         (protocol logic, unit-tested)
+  glint           the app: tray + engine, settings window (Slint), config, IPC, CLI
 ```
 
 Dependencies only point down: `glint → glint-drivers → glint-hid → glint-core`.
 
+## Processes
+
+One exe, three modes:
+
+| Mode | Lifetime | Role |
+|---|---|---|
+| `glint` | always on | Tray icon + engine thread. **Only owner of the hardware and only writer of `config.toml`.** |
+| `glint settings` | while the window is open | Slint UI. Edits a `Config` and sends it to the tray. |
+| `glint <command>` | one shot | CLI (diagnostics, `quit` for the updater). |
+
+The settings window lives in its own process so that the UI toolkit, its fonts
+and its renderer only exist while it is open. Closing it gives all of that
+memory back.
+
+### IPC (`ipc.rs`)
+
+- **UI → tray**: `WM_COPYDATA` to the tray's hidden window (class `GlintTray`),
+  carrying the whole config as TOML. The tray applies it immediately, which
+  gives a live preview. It saves the file with a 400 ms debounce so that slider
+  drags don't hammer the disk.
+- **tray → UI**: `%APPDATA%\Glint\devices.toml`, the inventory of open devices
+  and zones. The tray rewrites it when devices change, and the UI watches it and
+  `config.toml`, so edits made from the tray menu show up in the window.
+- Registered window messages `Glint.OpenSettings` (a second launch opens the
+  window) and `Glint.Quit` (clean exit for the updater).
+
 ## Data flow
 
 ```
- tray menu / config ──Command──▶ engine thread ──Effect::render──▶ per-device buffer
-                                      │                                   │
-                                      └──────── Device::write(&[Rgb]) ◀───┘
-                                                   │  (FrameCache diff)
-                                                   ▼
-                                            Hid::send_feature / write
+ settings window ─WM_COPYDATA─▶ tray (Config) ─Command::SetScene─▶ engine thread
+                                                                     │
+                                Scene::render(device, zones, t) ◀────┘
+                                   global effect → zone overrides → white balance × brightness
+                                                                     │
+                                Device::write(&[Rgb])  (FrameCache diff) ─▶ Hid reports
 ```
 
-- **UI thread** (`tray.rs`): runs the Win32 message loop, edits `Config`, sends
-  `Command`s. It never does USB I/O, so the menu never freezes.
-- **Engine thread** (`engine.rs`): owns every `Device`. It blocks on its channel
-  when the scene is static. When the scene is animated it wakes at `fps`. It
-  re-scans on hot-plug (debounced) and backs off when a device keeps failing.
-- **Drivers**: they translate a flat `&[Rgb]` frame (zone order) into packets.
-  They must skip unchanged data (`FrameCache`) and resend everything after an
-  error.
+- **Engine** (`engine.rs`): owns every `Device`. It blocks on its channel when
+  the scene is static. When the scene is animated it wakes at `fps`. It re-scans
+  on hot-plug (debounced), backs off when a device keeps failing, and reports
+  the device list through a callback.
+- **Scene** (`glint-core/scene.rs`): pure rendering of the global effect plus
+  per-device (`enabled`, `white_point`) and per-zone (`global`, `off`, or a
+  custom effect) settings.
 
 ## Design rules
 
@@ -36,11 +61,11 @@ Dependencies only point down: `glint → glint-drivers → glint-hid → glint-c
 2. **Volatile only.** No flash, calibration or profile writes. `release()`
    returns control to the firmware.
 3. **Zero work when idle.** A static scene does no wake-ups and sends no packets.
+   The UI does not exist unless it is open.
 4. **Exact report sizes.** `glint-hid` pads every report to the length the
-   device declares (`HidP_GetCaps`), so we never hard-code lengths that differ
-   between firmwares.
+   device declares (`HidP_GetCaps`).
 5. **Testable protocols.** Drivers are generic over `Hid`. Every packet layout
-   is checked in unit tests with `MockHid`, with no hardware needed.
+   is checked in unit tests with `MockHid`.
 
 ## Adding a device
 

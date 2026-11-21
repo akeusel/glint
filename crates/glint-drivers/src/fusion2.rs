@@ -161,10 +161,7 @@ impl<H: Hid> Fusion2<H> {
         let mut buf = [0u8; PACKET_LEN];
         let n = dev.hid.get_feature(REPORT_ID, &mut buf)?;
         dev.info = ControllerInfo::parse(&buf[..n])?;
-        dev.name = match dev.info.product.as_str() {
-            "" => "Gigabyte RGB Fusion 2".to_owned(),
-            p => format!("Gigabyte RGB Fusion 2 ({p})"),
-        };
+        dev.name = "Gigabyte RGB Fusion 2".to_owned();
 
         // Clear stored onboard effects so only what we draw is shown.
         for reg in REG_EFFECT_FIRST..=REG_EFFECT_LAST {
@@ -178,7 +175,7 @@ impl<H: Hid> Fusion2<H> {
 
         for (i, &n) in strips.iter().enumerate() {
             if n > 0 {
-                dev.zones.push(Zone::linear(format!("ARGB {}", i + 1), n));
+                dev.zones.push(Zone::linear(format!("ARGB {} (D_LED{})", i + 1, i + 1), n));
             }
         }
         let count = onboard.len().max(1) as f32;
@@ -214,7 +211,7 @@ impl<H: Hid> Fusion2<H> {
             self.pkt[1] = STRIP_HEADERS[header];
             self.pkt[2..4].copy_from_slice(&byte_offset.to_le_bytes());
             self.pkt[4] = (chunk.len() * 3) as u8;
-            for (slot, &c) in self.pkt[5..].chunks_exact_mut(3).zip(chunk) {
+            for (slot, &c) in self.pkt[5..].as_chunks_mut::<3>().0.iter_mut().zip(chunk) {
                 order.put(slot, c);
             }
             self.hid.send_feature(&self.pkt)?;

@@ -15,6 +15,19 @@ glint-core = { workspace = true, features = ["serde"] }
 glint-drivers.workspace = true
 serde.workspace = true
 toml.workspace = true
+# Settings window only (separate process). Native Win32 windowing through
+# winit, CPU rendering (the GPU/OpenGL path loads ~100 MB of graphics driver
+# for a simple panel), screen-reader support.
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+] }
+
+[build-dependencies]
+slint-build = "1.19"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
@@ -23,6 +36,7 @@ features = [
     "Win32_Security",
     "Win32_Graphics_Gdi",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",
