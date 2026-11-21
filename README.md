@@ -140,7 +140,7 @@ standard library.
 
 ## License
 
-GPL-3.0-or-later. The settings UI uses [Slint](https://slint.dev) under its
+GPL-3.0-or-later, see [LICENSE](LICENSE). The settings UI uses [Slint](https://slint.dev) under its
 GPL-3.0 option. Protocol knowledge comes from public reverse-engineering work,
 notably [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) and
 [Solaar](https://github.com/pwr-Solaar/Solaar), both GPL. Glint's code is an

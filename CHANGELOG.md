@@ -12,6 +12,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   - cleans up the files Glint generated.
 - Embedded icon, version information and application manifest in every executable: crisp menus and dialogs on high-DPI screens.
 - `SECURITY.md`: how to report vulnerabilities, and the threat model.
+- `LICENSE`: the full GPL-3.0 text.
 
 ### Changed
 - Every value of the configuration is bounded:
