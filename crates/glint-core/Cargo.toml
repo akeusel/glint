@@ -1,0 +1,16 @@
+[package]
+name = "glint-core"
+description = "Hardware-agnostic types for Glint: colors, LED layouts, the Device trait and effects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.80"
+
+[workspace.dependencies]
+glint-core = { path = "crates/glint-core" }
+glint-hid = { path = "crates/glint-hid" }
+glint-drivers = { path = "crates/glint-drivers" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+windows-sys = "0.59"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Small, fast, no unwinding tables: the app is a single tiny .exe.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+panic = "abort"
