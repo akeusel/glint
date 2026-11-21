@@ -808,12 +808,15 @@ export component SettingsWindow inherits Window {
                     padding-left: 12px;
                     padding-top: 12px;
                     spacing: 8px;
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: root.service-running ? Theme.green : Theme.orange;
+                    // A layout centers the dot within the padded row, like the texts.
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: self.width / 2;
+                            background: root.service-running ? Theme.green : Theme.orange;
+                        }
                     }
                     Text {
                         text: root.status;
