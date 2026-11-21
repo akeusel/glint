@@ -56,7 +56,7 @@ impl Default for GigabyteConfig {
 
 const HEADER: &str = "\
 # Glint configuration.
-# Editable by hand; then use \"Reload configuration\" in the tray menu.
+# Editable by hand: saved changes apply as soon as Glint's window is open.
 #
 # language     system | en | fr
 # effect.type  off | static | breathing | spectrum | wave

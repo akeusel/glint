@@ -76,11 +76,11 @@ msgstr "Aucun appareil détecté"
 msgid "General"
 msgstr "Général"
 
-msgid "Startup, language"
-msgstr "Démarrage, langue"
+msgid "Startup, language, files"
+msgstr "Démarrage, langue, fichiers"
 
-msgid "Startup and language"
-msgstr "Démarrage et langue"
+msgid "Startup, language and files"
+msgstr "Démarrage, langue et fichiers"
 
 msgid "STARTUP"
 msgstr "DÉMARRAGE"
@@ -96,3 +96,21 @@ msgstr "LANGUE"
 
 msgid "Same as Windows"
 msgstr "Comme Windows"
+
+msgid "ADVANCED"
+msgstr "AVANCÉ"
+
+msgid "Configuration file"
+msgstr "Fichier de configuration"
+
+msgid "Changes you save apply right away."
+msgstr "Les modifications enregistrées s’appliquent aussitôt."
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Log"
+msgstr "Journal"
+
+msgid "What Glint did, to understand a problem."
+msgstr "Ce que Glint a fait, pour comprendre un problème."

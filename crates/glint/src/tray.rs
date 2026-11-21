@@ -2,7 +2,7 @@
 //! and the engine thread that owns the hardware.
 //!
 //! * Left click → settings window (separate process, see `settings.rs`).
-//! * Right click → quick menu.
+//! * Right click → quick menu (lighting on/off, effect, color, quit).
 //!
 //! The UI thread only edits settings and forwards commands; all USB work lives
 //! on the engine thread, so the menu never freezes.
@@ -15,8 +15,8 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use glint_core::i18n::{self, Lang, Language};
-use glint_core::{Effect, Rgb, ZoneMode};
+use glint_core::i18n::Lang;
+use glint_core::{Effect, Rgb};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,8 +28,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TrackPopupMenu, TranslateMessage, HICON,
-    HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::config::Config;
@@ -51,21 +51,15 @@ const WM_DEVICECHANGE: u32 = 0x0219;
 const DBT_DEVNODES_CHANGED: u32 = 0x0007;
 
 mod id {
-    pub const QUIT: u32 = 1;
-    pub const OPEN_CONFIG: u32 = 2;
-    pub const RELOAD: u32 = 3;
-    pub const AUTOSTART: u32 = 4;
-    pub const OFF: u32 = 6;
-    pub const BREATHING: u32 = 7;
-    pub const SPECTRUM: u32 = 8;
-    pub const WAVE: u32 = 9;
-    pub const OPEN_LOG: u32 = 10;
-    pub const SETTINGS: u32 = 11;
+    pub const SETTINGS: u32 = 1;
+    pub const LIGHTING: u32 = 2;
+    pub const SOLID: u32 = 3;
+    pub const BREATHING: u32 = 4;
+    pub const SPECTRUM: u32 = 5;
+    pub const WAVE: u32 = 6;
+    pub const QUIT: u32 = 7;
+    /// `COLOR + i`: preset `i`.
     pub const COLOR: u32 = 100;
-    pub const BRIGHTNESS: u32 = 200;
-    pub const LANGUAGE: u32 = 300;
-    /// Per-device / per-zone toggles, indexes into `App::menu_targets`.
-    pub const DYNAMIC: u32 = 1000;
 }
 
 pub struct Preset {
@@ -100,7 +94,6 @@ pub const PRESETS: &[Preset] = &[
     preset("Purple", "Violet", 0x8000FF),
     preset("Pink", "Rose", 0xFF0080),
 ];
-const BRIGHTNESS_STEPS: &[u8] = &[100, 75, 50, 25, 10];
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static OPEN_SETTINGS: AtomicU32 = AtomicU32::new(0);
@@ -115,12 +108,6 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
-/// What a dynamic menu entry toggles.
-enum MenuTarget {
-    Device(String),
-    Zone(String, String),
-}
-
 struct App {
     hwnd: HWND,
     engine: EngineHandle,
@@ -131,10 +118,11 @@ struct App {
     board: Option<String>,
     icon: HICON,
     icon_style: icon::Style,
-    /// Last solid color picked, reused by "Respiration".
+    /// Last color picked, reused by "Solid color" and "Breathing".
     last_color: Rgb,
+    /// The effect the Lighting toggle turns back on.
+    resume: Effect,
     devices: Arc<Mutex<Vec<DeviceInfo>>>,
-    menu_targets: Vec<MenuTarget>,
     settings: Option<Child>,
 }
 
@@ -244,6 +232,10 @@ pub fn run() -> ExitCode {
         };
 
         let last_color = config.effect.color().unwrap_or(Rgb::WHITE);
+        let resume = match config.effect {
+            Effect::Off => Effect::Static { color: last_color },
+            ref e => e.clone(),
+        };
         let icon_style = icon::Style::for_effect(&config.effect);
         let icon = icon::create(icon_style);
         let app = App {
@@ -257,7 +249,7 @@ pub fn run() -> ExitCode {
             icon_style,
             last_color,
             devices,
-            menu_targets: Vec::new(),
+            resume,
             settings: None,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
@@ -410,16 +402,6 @@ pub fn effect_label(e: &Effect, lang: Lang) -> String {
     }
 }
 
-/// A language choice, as menus and the settings window list it. Language
-/// names are written in their own language.
-pub fn language_name(choice: Language, lang: Lang) -> &'static str {
-    match choice {
-        Language::System => lang.tr("Same as Windows", "Comme Windows"),
-        Language::English => "English",
-        Language::French => "Français",
-    }
-}
-
 /// `AppendMenuW` wrapper.
 ///
 /// # Safety
@@ -533,9 +515,7 @@ impl App {
             self.engine.send(Command::SetFps(new.fps));
         }
         self.engine.send(Command::Reconfigure(new.driver_config(self.board.clone())));
-        if let Some(c) = new.effect.color() {
-            self.last_color = c;
-        }
+        self.remember(&new.effect);
         self.lang = sys::lang(new.language);
         self.config = new;
         self.engine.send(Command::SetScene(self.config.scene()));
@@ -544,21 +524,20 @@ impl App {
         self.refresh_icon();
     }
 
+    /// Sets the global effect. The last effect that was not "off" is what
+    /// the Lighting toggle turns back on.
     fn set_effect(&mut self, effect: Effect) {
-        if let Some(c) = effect.color() {
-            self.last_color = c;
-        }
+        self.remember(&effect);
         self.config.effect = effect;
         self.commit();
     }
 
-    fn reload(&mut self) {
-        match Config::load(&self.path) {
-            Ok(new) => self.apply_config(new),
-            Err(e) => {
-                log!("reload: {e}");
-                self.balloon(self.invalid_config_text().0, &e);
-            }
+    fn remember(&mut self, effect: &Effect) {
+        if let Some(c) = effect.color() {
+            self.last_color = c;
+        }
+        if *effect != Effect::Off {
+            self.resume = effect.clone();
         }
     }
 
@@ -570,11 +549,10 @@ impl App {
         )
     }
 
-    fn build_menu(&mut self) -> HMENU {
-        let e = self.config.effect.clone();
+    /// The quick menu: everything else lives in the settings window.
+    fn build_menu(&self) -> HMENU {
+        let e = &self.config.effect;
         let l = self.lang;
-        let devices = self.devices.lock().map(|s| s.clone()).unwrap_or_default();
-        self.menu_targets.clear();
         // SAFETY: every handle comes from CreatePopupMenu; submenus are owned
         // by their parent and destroyed with it.
         unsafe {
@@ -583,139 +561,55 @@ impl App {
             SetMenuDefaultItem(menu, id::SETTINGS, 0);
             append(menu, MF_SEPARATOR, 0, "");
 
-            let colors = CreatePopupMenu();
-            for (i, p) in PRESETS.iter().enumerate() {
-                let on = matches!(e, Effect::Static { color } if color == p.color());
-                append(colors, MF_STRING | checked(on), (id::COLOR + i as u32) as usize, p.name(l));
-            }
-            append(colors, MF_SEPARATOR, 0, "");
-            append(colors, MF_STRING, id::SETTINGS as usize, l.tr("More colors…", "Plus de couleurs…"));
-            let solid = checked(matches!(e, Effect::Static { .. }));
-            append(menu, MF_POPUP | solid, colors as usize, l.tr("Solid color", "Couleur fixe"));
-            let effects = [
+            let on = *e != Effect::Off;
+            append(menu, MF_STRING | checked(on), id::LIGHTING as usize, l.tr("Lighting", "Éclairage"));
+
+            let effects = CreatePopupMenu();
+            let items = [
+                (matches!(e, Effect::Static { .. }), id::SOLID, l.tr("Solid color", "Couleur fixe")),
                 (matches!(e, Effect::Breathing { .. }), id::BREATHING, l.tr("Breathing", "Respiration")),
                 (matches!(e, Effect::Spectrum { .. }), id::SPECTRUM, l.tr("Spectrum", "Spectre")),
                 (matches!(e, Effect::Wave { .. }), id::WAVE, l.tr("Rainbow wave", "Vague arc-en-ciel")),
-                (matches!(e, Effect::Off), id::OFF, l.tr("All off", "Tout éteindre")),
             ];
-            for (on, cmd, text) in effects {
-                append(menu, MF_STRING | checked(on), cmd as usize, text);
+            for (current, cmd, text) in items {
+                append(effects, MF_STRING | checked(current), cmd as usize, text);
             }
+            append(menu, MF_POPUP, effects as usize, l.tr("Effect", "Effet"));
 
-            let bright = CreatePopupMenu();
-            for (i, &b) in BRIGHTNESS_STEPS.iter().enumerate() {
-                let on = self.config.brightness == b;
-                append(bright, MF_STRING | checked(on), (id::BRIGHTNESS + i as u32) as usize, &format!("{b} %"));
+            let colors = CreatePopupMenu();
+            for (i, p) in PRESETS.iter().enumerate() {
+                let current = on && e.color() == Some(p.color());
+                append(colors, MF_STRING | checked(current), (id::COLOR + i as u32) as usize, p.name(l));
             }
-            let title = format!("{} ({} %)", l.tr("Brightness", "Luminosité"), self.config.brightness);
-            append(menu, MF_POPUP, bright as usize, &title);
-            append(menu, MF_SEPARATOR, 0, "");
+            append(colors, MF_SEPARATOR, 0, "");
+            append(colors, MF_STRING, id::SETTINGS as usize, l.tr("More colors…", "Plus de couleurs…"));
+            append(menu, MF_POPUP, colors as usize, l.tr("Color", "Couleur"));
 
-            let dev_menu = CreatePopupMenu();
-            if devices.is_empty() {
-                append(dev_menu, MF_STRING | MF_GRAYED, 0, l.tr("No device detected", "Aucun appareil détecté"));
-            }
-            for d in &devices {
-                let settings = self.config.devices.get(&d.id).cloned().unwrap_or_default();
-                let sub = CreatePopupMenu();
-                let target = self.target(MenuTarget::Device(d.id.clone()));
-                append(sub, MF_STRING | checked(settings.enabled), target, l.tr("On", "Allumé"));
-                append(sub, MF_SEPARATOR, 0, "");
-                let zone_flags = if settings.enabled { 0 } else { MF_GRAYED };
-                for z in &d.zones {
-                    let mode = settings.zone(&z.name);
-                    let name = i18n::zone_label(l, &z.name);
-                    let label = match mode {
-                        ZoneMode::Custom(_) => format!("{name} ({})", l.tr("own effect", "effet propre")),
-                        _ => name.into_owned(),
-                    };
-                    let target = self.target(MenuTarget::Zone(d.id.clone(), z.name.clone()));
-                    append(sub, MF_STRING | zone_flags | checked(*mode != ZoneMode::Off), target, &label);
-                }
-                append(dev_menu, MF_POPUP | checked(settings.enabled), sub as usize, &d.name);
-            }
-            let title = format!("{} ({})", l.tr("Devices", "Appareils"), devices.len());
-            append(menu, MF_POPUP, dev_menu as usize, &title);
-            append(menu, MF_SEPARATOR, 0, "");
-
-            let autostart = checked(sys::autostart_enabled());
-            append(
-                menu,
-                MF_STRING | autostart,
-                id::AUTOSTART as usize,
-                l.tr("Start with Windows", "Démarrer avec Windows"),
-            );
-            let langs = CreatePopupMenu();
-            for (i, choice) in Language::ALL.into_iter().enumerate() {
-                let on = checked(self.config.language == choice);
-                append(langs, MF_STRING | on, (id::LANGUAGE + i as u32) as usize, language_name(choice, l));
-            }
-            append(menu, MF_POPUP, langs as usize, l.tr("Language", "Langue"));
-            append(menu, MF_SEPARATOR, 0, "");
-            append(
-                menu,
-                MF_STRING,
-                id::OPEN_CONFIG as usize,
-                l.tr("Open configuration file", "Ouvrir le fichier de configuration"),
-            );
-            append(menu, MF_STRING, id::RELOAD as usize, l.tr("Reload configuration", "Recharger la configuration"));
-            append(menu, MF_STRING, id::OPEN_LOG as usize, l.tr("Open log", "Ouvrir le journal"));
             append(menu, MF_SEPARATOR, 0, "");
             append(menu, MF_STRING, id::QUIT as usize, l.tr("Quit", "Quitter"));
             menu
         }
-    }
-    /// Registers a dynamic menu target and returns its command id.
-    fn target(&mut self, t: MenuTarget) -> usize {
-        self.menu_targets.push(t);
-        (id::DYNAMIC as usize) + self.menu_targets.len() - 1
-    }
-
-    fn toggle(&mut self, index: usize) {
-        match self.menu_targets.get(index) {
-            Some(MenuTarget::Device(dev)) => {
-                let d = self.config.device_mut(dev);
-                d.enabled = !d.enabled;
-            }
-            Some(MenuTarget::Zone(dev, zone)) => {
-                let d = self.config.device_mut(dev);
-                let next = if *d.zone(zone) == ZoneMode::Off { ZoneMode::Global } else { ZoneMode::Off };
-                d.set_zone(zone, next);
-            }
-            None => return,
-        }
-        self.commit();
     }
 
     fn on_command(&mut self, cmd: u32) -> Action {
         match cmd {
             id::QUIT => return Action::Quit,
             id::SETTINGS => self.open_settings(),
-            id::OFF => self.set_effect(Effect::Off),
+            id::LIGHTING if self.config.effect == Effect::Off => self.set_effect(self.resume.clone()),
+            id::LIGHTING => self.set_effect(Effect::Off),
+            id::SOLID => self.set_effect(Effect::Static { color: self.last_color }),
             id::BREATHING => self.set_effect(Effect::breathing(self.last_color)),
             id::SPECTRUM => self.set_effect(Effect::spectrum()),
             id::WAVE => self.set_effect(Effect::wave()),
-            id::AUTOSTART => {
-                if let Err(e) = sys::set_autostart(!sys::autostart_enabled()) {
-                    log!("autostart: {e}");
-                }
-            }
-            id::OPEN_CONFIG => sys::open_file(&self.path),
-            id::OPEN_LOG => sys::open_file(&Config::dir().join("glint.log")),
-            id::RELOAD => self.reload(),
             c if (id::COLOR..id::COLOR + PRESETS.len() as u32).contains(&c) => {
-                self.set_effect(Effect::Static { color: PRESETS[(c - id::COLOR) as usize].color() });
+                let color = PRESETS[(c - id::COLOR) as usize].color();
+                // A color keeps "Breathing" breathing; anything else becomes solid.
+                let effect = match self.config.effect {
+                    Effect::Breathing { period_ms, .. } => Effect::Breathing { color, period_ms },
+                    _ => Effect::Static { color },
+                };
+                self.set_effect(effect);
             }
-            c if (id::BRIGHTNESS..id::BRIGHTNESS + BRIGHTNESS_STEPS.len() as u32).contains(&c) => {
-                self.config.brightness = BRIGHTNESS_STEPS[(c - id::BRIGHTNESS) as usize];
-                self.commit();
-            }
-            c if (id::LANGUAGE..id::LANGUAGE + Language::ALL.len() as u32).contains(&c) => {
-                self.config.language = Language::from_index((c - id::LANGUAGE) as usize);
-                self.lang = sys::lang(self.config.language);
-                self.commit();
-            }
-            c if c >= id::DYNAMIC => self.toggle((c - id::DYNAMIC) as usize),
             _ => {}
         }
         Action::None

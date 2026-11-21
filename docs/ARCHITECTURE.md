@@ -37,6 +37,9 @@ memory back.
 - **tray → UI**: `%APPDATA%\Glint\devices.toml`, the inventory of open devices
   and zones. The tray rewrites it when devices change, and the UI watches it and
   `config.toml`, so edits made from the tray menu show up in the window.
+  Outside changes to `config.toml` (hand edits) are forwarded to the tray,
+  so they apply live; the window ignores the file for 1.5 s after its own
+  edits, the time the tray takes to save them.
 - Registered window messages `Glint.OpenSettings` (a second launch opens the
   window) and `Glint.Quit` (clean exit for the updater).
 

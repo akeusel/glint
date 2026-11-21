@@ -5,9 +5,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
-- English and French. Glint follows the Windows display language, or the language picked in the settings window or the tray menu. The window switches live; the menu, command line and uninstaller follow.
+- English and French. Glint follows the Windows display language, or the language picked in the settings window. The window switches live; the menu, command line and uninstaller follow.
 - `glint identify [n]`: blocks of any size; `glint identify 1` shows each LED's position, to count LEDs exactly.
-- A **General** page in the settings window, with "Start with Windows" and the language.
+- A **General** page in the settings window: "Start with Windows", the language, and shortcuts to the configuration file and the log.
+- Hand edits of `config.toml` apply as soon as the settings window is open; an invalid file is reported in its status line.
 - RAM lighting for Corsair DDR5 kits (Dominator Titanium / Platinum, Vengeance RGB) through an optional, minimal Windows service (`glint-ramd`), isolated from the app.
 - Native `uninstall.exe`:
   - a single confirmation dialog, with an option to delete your settings;
@@ -18,6 +19,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `LICENSE`: the full GPL-3.0 text.
 
 ### Changed
+- The tray menu is down to the essentials: open Glint, lighting on/off (back to the previous effect), effect, color, quit. Everything else is in the settings window.
 - Zone names are now English in `config.toml` ("Keyboard", "Main", "DIMM 1"…) and translated on screen. Settings saved under the former French names are migrated automatically.
 - Install scripts and `glint-ramd` diagnostics are in English.
 - Every value of the configuration is bounded:

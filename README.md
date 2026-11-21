@@ -43,12 +43,14 @@ Glint sits in the notification area.
   or hue/saturation field), speed and brightness. For each device you can
   switch it on or off and set each zone to "global effect", "off" or its own
   color. Changes apply live. The **General** page has "Start with Windows" and
-  the language (same as Windows, English or French).
-- **Right click**: a quick menu with colors, effects, brightness, on/off toggles
-  per device and zone, start with Windows, language, and quit.
+  the language (same as Windows, English or French), and opens the
+  configuration file and the log.
+- **Right click**: a short menu: lighting on/off (back to the previous effect),
+  effect, color, and quit.
 
 Settings live in `%APPDATA%\Glint\config.toml`. The file is readable by humans,
-and the window keeps it up to date:
+and the window keeps it up to date. Changes you save by hand apply as soon as
+the settings window is open:
 
 ```toml
 brightness = 100

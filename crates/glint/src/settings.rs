@@ -46,10 +46,19 @@ struct State {
     /// Display language, resolved from `config.language`.
     lang: Lang,
     inventory: Inventory,
+    /// Why `config.toml` could not be used, shown in the status line.
+    config_error: Option<String>,
     config_stamp: Option<SystemTime>,
     inventory_stamp: Option<SystemTime>,
     start: Instant,
+    /// When this window last sent a config: the tray saves it a moment
+    /// later, and that write must not be read back as an outside change.
+    last_edit: Instant,
 }
+
+/// How long after an edit the window ignores `config.toml` changes (the
+/// tray saves 400 ms after the last change).
+const OWN_WRITE_GRACE: Duration = Duration::from_millis(1500);
 
 /// Device list models, kept alive so updates happen in place: an expanded
 /// color picker stays open while its zone row changes.
@@ -170,14 +179,23 @@ pub fn run() -> ExitCode {
         }
     };
 
-    let config = Config::load(&Config::path()).unwrap_or_default();
+    let (config, config_error) = match Config::load(&Config::path()) {
+        Ok(c) => {
+            // Hand edits made while the window was closed take effect now.
+            send_to_tray(&c);
+            (c, None)
+        }
+        Err(e) => (Config::default(), Some(e)),
+    };
     let state = Rc::new(RefCell::new(State {
         lang: sys::lang(config.language),
         config,
+        config_error,
         inventory: Inventory::load(),
         config_stamp: stamp(&Config::path()),
         inventory_stamp: stamp(&Inventory::path()),
         start: Instant::now(),
+        last_edit: Instant::now().checked_sub(OWN_WRITE_GRACE).unwrap_or_else(Instant::now),
     }));
     let models = Rc::new(Models {
         devices: Rc::new(VecModel::default()),
@@ -219,7 +237,8 @@ pub fn run() -> ExitCode {
         });
     }
 
-    // Follow changes made elsewhere (tray menu, hand edits, hot-plug).
+    // Follow changes made elsewhere (tray menu, hand edits, hot-plug). Hand
+    // edits of config.toml are applied live: no "reload" command needed.
     let watch_timer = Timer::default();
     {
         let (ui_weak, state, models) = (ui.as_weak(), state.clone(), models.clone());
@@ -233,15 +252,23 @@ pub fn run() -> ExitCode {
                 s.inventory = Inventory::load();
                 dirty = true;
             }
-            if cfg_stamp != s.config_stamp {
+            if cfg_stamp != s.config_stamp && s.last_edit.elapsed() >= OWN_WRITE_GRACE {
                 s.config_stamp = cfg_stamp;
-                if let Ok(cfg) = Config::load(&Config::path()) {
-                    if cfg != s.config {
-                        s.lang = sys::lang(cfg.language);
-                        s.config = cfg;
-                        show_language(&ui, &s);
-                        show_global(&ui, &s);
-                        dirty = true;
+                match Config::load(&Config::path()) {
+                    Ok(cfg) => {
+                        s.config_error = None;
+                        if cfg != s.config {
+                            send_to_tray(&cfg);
+                            s.lang = sys::lang(cfg.language);
+                            s.config = cfg;
+                            show_language(&ui, &s);
+                            show_global(&ui, &s);
+                            dirty = true;
+                        }
+                    }
+                    Err(e) => {
+                        log!("config.toml: {e}");
+                        s.config_error = Some(e);
                     }
                 }
             }
@@ -358,14 +385,16 @@ fn show_status(ui: &SettingsWindow, s: &State) {
     let running = tray::find_tray().is_some();
     let n = s.inventory.devices.len();
     let l = s.lang;
-    let text = if !running {
+    let text = if s.config_error.is_some() {
+        l.tr("config.toml is invalid", "config.toml est invalide").to_owned()
+    } else if !running {
         l.tr("Glint is not running", "Glint n'est pas lancé").to_owned()
     } else if n == 1 {
         l.tr("1 device connected", "1 appareil connecté").to_owned()
     } else {
         format!("{n} {}", l.tr("devices connected", "appareils connectés"))
     };
-    ui.set_service_running(running);
+    ui.set_service_running(running && s.config_error.is_none());
     ui.set_status(SharedString::from(text));
 }
 
@@ -382,6 +411,7 @@ fn draw_preview(model: &VecModel<slint::Color>, s: &State) {
 
 /// Saves through the tray when it runs (live), or directly to disk otherwise.
 fn commit(s: &mut State) {
+    s.last_edit = Instant::now();
     if !send_to_tray(&s.config) {
         if let Err(e) = s.config.save(&Config::path()) {
             log!("cannot save the config: {e}");
@@ -446,6 +476,9 @@ fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<M
             show_status(&ui, &s);
         });
     }
+
+    ui.on_open_config(|| sys::open_file(&Config::path()));
+    ui.on_open_log(|| sys::open_file(&Config::dir().join("glint.log")));
 
     // Per-device edits share one pattern: mutate, push, mirror into the models.
     let edit = {

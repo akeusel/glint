@@ -114,6 +114,27 @@ component Toggle inherits Rectangle {
     }
 }
 
+component PillButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 28px;
+    width: label.preferred-width + 28px;
+    border-radius: 8px;
+    background: touch.pressed ? Theme.control-on : touch.has-hover ? Theme.selected : Theme.control;
+    animate background { duration: 120ms; }
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 component Track inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 100;
@@ -612,10 +633,12 @@ component GeneralPage inherits Page {
     in property <int> language;
     callback autostart-toggled(bool);
     callback language-chosen(int);
+    callback open-config();
+    callback open-log();
 
     Header {
         title: @tr("General");
-        subtitle: @tr("Startup and language");
+        subtitle: @tr("Startup, language and files");
     }
 
     Section {
@@ -640,6 +663,32 @@ component GeneralPage inherits Page {
             items: [@tr("Same as Windows"), "English", "Français"];
             current: root.language;
             changed(i) => { root.language-chosen(i); }
+        }
+    }
+
+    Section {
+        caption: @tr("ADVANCED");
+        SettingRow {
+            title: @tr("Configuration file");
+            detail: @tr("Changes you save apply right away.");
+            VerticalLayout {
+                alignment: center;
+                PillButton {
+                    text: @tr("Open");
+                    clicked => { root.open-config(); }
+                }
+            }
+        }
+        SettingRow {
+            title: @tr("Log");
+            detail: @tr("What Glint did, to understand a problem.");
+            VerticalLayout {
+                alignment: center;
+                PillButton {
+                    text: @tr("Open");
+                    clicked => { root.open-log(); }
+                }
+            }
         }
     }
 }
@@ -672,6 +721,8 @@ export component SettingsWindow inherits Window {
     callback zone-color(int, int, color);
     callback autostart-toggled(bool);
     callback language-chosen(int);
+    callback open-config();
+    callback open-log();
 
     title: "Glint";
     icon: @image-url("glint.png");
@@ -749,7 +800,7 @@ export component SettingsWindow inherits Window {
                 Rectangle { vertical-stretch: 1; }
                 NavItem {
                     text: @tr("General");
-                    detail: @tr("Startup, language");
+                    detail: @tr("Startup, language, files");
                     active: root.page == -2;
                     clicked => { root.page = -2; }
                 }
@@ -802,6 +853,8 @@ export component SettingsWindow inherits Window {
                 language: root.language;
                 autostart-toggled(on) => { root.autostart-toggled(on); }
                 language-chosen(i) => { root.language-chosen(i); }
+                open-config => { root.open-config(); }
+                open-log => { root.open-log(); }
             }
             if root.page >= 0 && root.page < root.devices.length: DevicePage {
                 device: root.devices[root.page];
