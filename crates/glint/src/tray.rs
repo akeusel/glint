@@ -54,7 +54,6 @@ mod id {
     pub const OPEN_CONFIG: u32 = 2;
     pub const RELOAD: u32 = 3;
     pub const AUTOSTART: u32 = 4;
-    pub const CUSTOM_COLOR: u32 = 5;
     pub const OFF: u32 = 6;
     pub const BREATHING: u32 = 7;
     pub const SPECTRUM: u32 = 8;
@@ -117,7 +116,6 @@ struct App {
 
 enum Action {
     None,
-    PickColor(Rgb),
     Quit,
 }
 
@@ -349,15 +347,8 @@ fn show_menu(hwnd: HWND) {
     if cmd <= 0 {
         return;
     }
-    match with_app(|a| a.on_command(cmd as u32)) {
-        Some(Action::PickColor(initial)) => {
-            // Modal dialog: must run with the app state *not* borrowed.
-            if let Some(color) = sys::choose_color(hwnd, initial) {
-                with_app(|a| a.set_effect(Effect::Static { color }));
-            }
-        }
-        Some(Action::Quit) => quit(hwnd),
-        _ => {}
+    if let Some(Action::Quit) = with_app(|a| a.on_command(cmd as u32)) {
+        quit(hwnd);
     }
 }
 
@@ -540,7 +531,7 @@ impl App {
                 append(colors, MF_STRING | checked(on), (id::COLOR + i as u32) as usize, name);
             }
             append(colors, MF_SEPARATOR, 0, "");
-            append(colors, MF_STRING, id::CUSTOM_COLOR as usize, "Personnalisée…");
+            append(colors, MF_STRING, id::SETTINGS as usize, "Plus de couleurs…");
             append(menu, MF_POPUP | checked(matches!(e, Effect::Static { .. })), colors as usize, "Couleur fixe");
             append(
                 menu,
@@ -630,7 +621,6 @@ impl App {
         match cmd {
             id::QUIT => return Action::Quit,
             id::SETTINGS => self.open_settings(),
-            id::CUSTOM_COLOR => return Action::PickColor(self.last_color),
             id::OFF => self.set_effect(Effect::Off),
             id::BREATHING => self.set_effect(Effect::breathing(self.last_color)),
             id::SPECTRUM => self.set_effect(Effect::spectrum()),

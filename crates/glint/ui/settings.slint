@@ -1,9 +1,13 @@
 // Glint – settings window.
 //
 // Pure view: every user action is forwarded to Rust through a callback;
-// Rust owns the config and pushes it to the tray process (live preview).
+// Rust owns the config, pushes it to the tray process (live preview) and
+// updates the models in place (so rows never flicker or lose state).
+//
+// Design: dark, quiet, few controls. Custom controls (segmented control,
+// toggle, slider, color field) instead of stock widgets, one fixed palette.
 
-import { Button, ComboBox, Slider, Switch, ScrollView, Palette } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 
 export struct ZoneRow {
     name: string,
@@ -11,65 +15,150 @@ export struct ZoneRow {
     // 0 = global effect, 1 = off, 2 = solid color, 3 = other effect (from the config file)
     mode: int,
     color: color,
+    hue: float,
+    sat: float,
 }
 
 export struct DeviceRow {
     name: string,
     enabled: bool,
-    white: color,
     zones: [ZoneRow],
 }
 
-// ── Building blocks ────────────────────────────────────────────────────────
+/// Shared with Rust: color math and static assets.
+export global Bridge {
+    in property <[color]> presets;
+    in property <image> spectrum;
+    pure callback hs-color(float, float) -> color;
+}
 
-component Card inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle;
-    border-radius: 10px;
-    background: Palette.alternate-background;
-    border-width: 1px;
-    border-color: Palette.border;
-    VerticalLayout {
-        padding: 18px;
-        spacing: 12px;
-        if root.title != "": VerticalLayout {
-            spacing: 2px;
+global Theme {
+    out property <color> window: #1f1f1f;
+    out property <color> sidebar: #272727;
+    out property <color> card: #2b2b2b;
+    out property <color> hairline: #ffffff12;
+    out property <color> hover: #ffffff0d;
+    out property <color> selected: #ffffff1c;
+    out property <color> control: #ffffff14;
+    out property <color> control-on: #ffffff33;
+    out property <color> text: #f5f5f7;
+    out property <color> text-2: #f5f5f799;
+    out property <color> text-3: #f5f5f759;
+    out property <color> green: #30d158;
+    out property <color> orange: #ff9f0a;
+    out property <length> radius: 12px;
+}
+
+// ── Controls ───────────────────────────────────────────────────────────────
+
+component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    callback changed(int);
+    height: 30px;
+    border-radius: 8px;
+    background: Theme.control;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for item[i] in root.items: Rectangle {
+            border-radius: 6px;
+            background: i == root.current ? Theme.control-on : touch.has-hover ? Theme.hover : transparent;
+            drop-shadow-blur: i == root.current ? 3px : 0;
+            drop-shadow-color: #0000004d;
+            animate background { duration: 140ms; }
             Text {
-                text: root.title;
-                font-size: 14px;
-                font-weight: 600;
-            }
-            if root.subtitle != "": Text {
-                text: root.subtitle;
+                text: item;
                 font-size: 12px;
-                wrap: word-wrap;
-                color: Palette.foreground.transparentize(0.4);
+                font-weight: i == root.current ? 600 : 500;
+                color: i == root.current ? Theme.text : Theme.text-2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            touch := TouchArea {
+                clicked => {
+                    if i != root.current {
+                        root.changed(i);
+                    }
+                }
             }
         }
-        @children
     }
 }
 
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked();
-    height: 34px;
-    min-width: label.preferred-width + 32px;
-    border-radius: 17px;
-    background: root.active ? Palette.accent-background : touch.has-hover ? Palette.foreground.transparentize(0.88) : Palette.foreground.transparentize(0.94);
-    animate background { duration: 120ms; }
-    label := Text {
-        text: root.text;
-        font-size: 13px;
-        font-weight: root.active ? 600 : 400;
-        color: root.active ? Palette.accent-foreground : Palette.foreground;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 44px;
+    height: 26px;
+    border-radius: self.height / 2;
+    background: root.on ? Theme.green : Theme.control-on;
+    animate background { duration: 180ms; }
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        y: 2px;
+        x: root.on ? root.width - self.width - 2px : 2px;
+        border-radius: self.width / 2;
+        background: white;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000059;
+        animate x { duration: 180ms; easing: ease-out; }
+    }
+    TouchArea {
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+component Track inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value;
+    callback changed(float);
+    private property <float> ratio: clamp((root.value - root.minimum) / (root.maximum - root.minimum), 0, 1);
+    private property <length> knob: 20px;
+    height: 28px;
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.control-on;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - 4px) / 2;
+        width: root.knob / 2 + root.ratio * (root.width - root.knob);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    Rectangle {
+        x: root.ratio * (root.width - root.knob);
+        y: (parent.height - self.height) / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: self.width / 2;
+        background: white;
+        drop-shadow-blur: 5px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000080;
+    }
+    function set-from(px: length) {
+        root.value = root.minimum + clamp((px - root.knob / 2) / (root.width - root.knob), 0, 1) * (root.maximum - root.minimum);
+        root.changed(root.value);
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.set-from(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.set-from(self.mouse-x);
+            }
+        }
     }
 }
 
@@ -77,17 +166,178 @@ component Swatch inherits Rectangle {
     in property <color> value;
     in property <bool> selected;
     callback clicked();
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
     border-radius: self.width / 2;
     background: root.value;
-    border-width: root.selected ? 3px : 1px;
-    border-color: root.selected ? Palette.accent-background : Palette.foreground.transparentize(0.75);
-    animate border-width { duration: 100ms; }
+    border-width: 1px;
+    border-color: #ffffff26;
+    // selection ring
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: root.selected ? Theme.text : transparent;
+        animate border-color { duration: 120ms; }
+    }
     TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+/// Hue (x) × saturation (y) field. Brightness is the global brightness.
+component Spectrum inherits Rectangle {
+    in property <float> hue;
+    in property <float> sat;
+    callback picked(float, float);
+    height: 112px;
+    border-radius: 10px;
+    clip: true;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: Bridge.spectrum;
+        image-fit: fill;
+    }
+    Rectangle {
+        x: clamp(root.hue * root.width - self.width / 2, 2px, root.width - self.width - 2px);
+        y: clamp(root.sat * root.height - self.height / 2, 2px, root.height - self.height - 2px);
+        width: 18px;
+        height: 18px;
+        border-radius: self.width / 2;
+        border-width: 2.5px;
+        border-color: white;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000099;
+    }
+    function pick(x: length, y: length) {
+        root.picked(clamp(x / root.width, 0, 1), clamp(y / root.height, 0, 1));
+    }
+    touch := TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pick(self.mouse-x, self.mouse-y);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+}
+
+component ColorPanel inherits VerticalLayout {
+    in property <color> value;
+    in property <float> hue;
+    in property <float> sat;
+    callback picked(color);
+    spacing: 16px;
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        padding-left: 4px;
+        for p in Bridge.presets: Swatch {
+            value: p;
+            selected: p == root.value;
+            clicked => { root.picked(p); }
+        }
+    }
+    Spectrum {
+        hue: root.hue;
+        sat: root.sat;
+        picked(h, s) => { root.picked(Bridge.hs-color(h, s)); }
+    }
+}
+
+// ── Layout pieces ──────────────────────────────────────────────────────────
+
+/// Grouped section: small caption above a rounded card.
+component Section inherits VerticalLayout {
+    in property <string> caption;
+    in property <length> inset: 16px;
+    spacing: 8px;
+    if root.caption != "": HorizontalLayout {
+        padding-left: 4px;
+        Text {
+            text: root.caption;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text-3;
+        }
+    }
+    Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.card;
+        VerticalLayout {
+            padding: root.inset;
+            spacing: 14px;
+            @children
+        }
+    }
+}
+
+component Labeled inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    spacing: 16px;
+    Text {
+        text: root.label;
+        width: 92px;
+        font-size: 13px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    @children
+    Text {
+        text: root.value-text;
+        width: 44px;
+        font-size: 13px;
+        color: Theme.text-2;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+component Page inherits ScrollView {
+    content-width: self.visible-width;
+    content-height: max(self.visible-height, body.preferred-height);
+    body := VerticalLayout {
+        width: root.visible-width;
+        padding: 32px;
+        padding-top: 28px;
+        spacing: 24px;
+        alignment: start;
+        @children
+    }
+}
+
+component Header inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 16px;
+    VerticalLayout {
+        spacing: 3px;
+        Text {
+            text: root.title;
+            font-size: 26px;
+            font-weight: 700;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.subtitle;
+            font-size: 13px;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+    }
+    @children
 }
 
 component NavItem inherits Rectangle {
@@ -96,315 +346,236 @@ component NavItem inherits Rectangle {
     in property <bool> active;
     in property <bool> dimmed;
     callback clicked();
-    height: 46px;
+    height: 44px;
     border-radius: 8px;
-    background: root.active ? Palette.accent-background.transparentize(0.82) : touch.has-hover ? Palette.foreground.transparentize(0.94) : transparent;
+    background: root.active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
     animate background { duration: 120ms; }
-    Rectangle {
-        x: 0;
-        width: 3px;
-        height: 20px;
-        border-radius: 2px;
-        background: root.active ? Palette.accent-background : transparent;
-    }
     VerticalLayout {
-        padding-left: 14px;
+        padding-left: 12px;
         padding-right: 10px;
         alignment: center;
         spacing: 1px;
         Text {
             text: root.text;
             font-size: 13px;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? 600 : 500;
             overflow: elide;
-            color: root.dimmed ? Palette.foreground.transparentize(0.5) : Palette.foreground;
+            color: root.dimmed ? Theme.text-3 : Theme.text;
         }
-        if root.detail != "": Text {
+        Text {
             text: root.detail;
             font-size: 11px;
             overflow: elide;
-            color: Palette.foreground.transparentize(0.45);
+            color: Theme.text-3;
         }
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-component LabeledSlider inherits HorizontalLayout {
-    in property <string> label;
-    in property <string> unit;
-    in property <float> minimum: 0;
-    in property <float> maximum: 100;
-    in-out property <float> value;
-    callback changed(float);
-    spacing: 14px;
-    Text {
-        text: root.label;
-        width: 90px;
-        vertical-alignment: center;
-    }
-    Slider {
-        minimum: root.minimum;
-        maximum: root.maximum;
-        value <=> root.value;
-        changed(v) => { root.changed(v); }
-    }
-    Text {
-        text: round(root.value) + root.unit;
-        width: 52px;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-        color: Palette.foreground.transparentize(0.3);
-    }
-}
-
-// Pages scroll when the window is small.
-component Page inherits ScrollView {
-    in property <string> heading;
-    in property <string> description;
-    content-width: self.visible-width;
-    content-height: max(self.visible-height, body.preferred-height);
-    body := VerticalLayout {
-        width: root.visible-width;
-        padding: 28px;
-        padding-top: 24px;
-        spacing: 16px;
-        alignment: start;
-        VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: root.heading;
-                font-size: 24px;
-                font-weight: 700;
-                overflow: elide;
-            }
-            Text {
-                text: root.description;
-                font-size: 13px;
-                wrap: word-wrap;
-                color: Palette.foreground.transparentize(0.4);
-            }
-        }
-        @children
     }
 }
 
 // ── Pages ──────────────────────────────────────────────────────────────────
 
 component GlobalPage inherits Page {
-    in property <[color]> presets;
     in property <[color]> preview;
+    in property <string> label;
     in-out property <int> effect;
     in-out property <color> main-color;
     in-out property <float> hue;
+    in-out property <float> sat;
     in-out property <float> speed;
     in-out property <float> brightness;
     callback changed();
-    callback pick-color();
-    pure callback hue-color(float) -> color;
 
-    heading: "Éclairage global";
-    description: "S'applique à toutes les zones réglées sur « Effet global ». Les changements sont appliqués instantanément.";
+    Header {
+        title: "Éclairage";
+        subtitle: root.label;
+    }
 
-    // Live preview
     Rectangle {
-        height: 44px;
-        border-radius: 10px;
+        height: 10px;
+        border-radius: 5px;
         clip: true;
-        border-width: 1px;
-        border-color: Palette.border;
         HorizontalLayout {
             for c in root.preview: Rectangle { background: c; }
         }
     }
 
-    Card {
-        title: "Effet";
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            Chip { text: "Couleur fixe"; active: root.effect == 0; clicked => { root.effect = 0; root.changed(); } }
-            Chip { text: "Respiration"; active: root.effect == 1; clicked => { root.effect = 1; root.changed(); } }
-            Chip { text: "Spectre"; active: root.effect == 2; clicked => { root.effect = 2; root.changed(); } }
-            Chip { text: "Vague arc-en-ciel"; active: root.effect == 3; clicked => { root.effect = 3; root.changed(); } }
-            Chip { text: "Éteint"; active: root.effect == 4; clicked => { root.effect = 4; root.changed(); } }
-        }
-    }
-
-    if root.effect <= 1: Card {
-        title: "Couleur";
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            for p in root.presets: Swatch {
-                value: p;
-                selected: p == root.main-color;
-                clicked => {
-                    root.main-color = p;
-                    root.changed();
-                }
-            }
-            Button {
-                text: "Autre couleur…";
-                clicked => { root.pick-color(); }
-            }
-        }
-        HorizontalLayout {
-            spacing: 14px;
-            Text {
-                text: "Teinte";
-                width: 90px;
-                vertical-alignment: center;
-            }
-            Slider {
-                minimum: 0;
-                maximum: 360;
-                value <=> root.hue;
-                changed(v) => {
-                    root.main-color = root.hue-color(v);
-                    root.changed();
-                }
-            }
-            Rectangle {
-                width: 52px;
-                height: 26px;
-                border-radius: 6px;
-                background: root.main-color;
-                border-width: 1px;
-                border-color: Palette.border;
+    Section {
+        caption: "EFFET";
+        Segmented {
+            items: ["Fixe", "Respiration", "Spectre", "Vague", "Éteint"];
+            current: root.effect;
+            changed(i) => {
+                root.effect = i;
+                root.changed();
             }
         }
     }
 
-    if root.effect >= 1 && root.effect <= 3: Card {
-        title: "Vitesse";
-        LabeledSlider {
+    if root.effect <= 1: Section {
+        caption: "COULEUR";
+        ColorPanel {
+            value: root.main-color;
+            hue: root.hue;
+            sat: root.sat;
+            picked(c) => {
+                root.main-color = c;
+                root.changed();
+            }
+        }
+    }
+
+    Section {
+        caption: "RÉGLAGES";
+        if root.effect >= 1 && root.effect <= 3: Labeled {
             label: "Vitesse";
-            unit: " %";
-            value <=> root.speed;
-            changed => { root.changed(); }
+            value-text: round(root.speed) + " %";
+            Track {
+                value <=> root.speed;
+                changed => { root.changed(); }
+            }
+        }
+        Labeled {
+            label: "Luminosité";
+            value-text: round(root.brightness) + " %";
+            Track {
+                value <=> root.brightness;
+                changed => { root.changed(); }
+            }
         }
     }
+}
 
-    Card {
-        title: "Luminosité";
-        LabeledSlider {
-            label: "Générale";
-            unit: " %";
-            value <=> root.brightness;
-            changed => { root.changed(); }
+component ZoneItem inherits Rectangle {
+    in property <ZoneRow> zone;
+    in property <bool> expanded;
+    in property <bool> last;
+    callback mode(int);
+    callback toggle-expand();
+    callback pick-color(color);
+    VerticalLayout {
+        Rectangle {
+            height: 52px;
+            // Whole row opens the color picker when the zone has its own color.
+            row-touch := TouchArea {
+                enabled: root.zone.mode == 2;
+                mouse-cursor: root.zone.mode == 2 ? pointer : default;
+                clicked => { root.toggle-expand(); }
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                // State dot: color well when custom, ring when off, gradient when global.
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: root.zone.mode == 2 || root.zone.mode == 3 ? root.zone.color
+                        : root.zone.mode == 1 ? transparent
+                        : @linear-gradient(135deg, #ff375f 0%, #ffd60a 50%, #64d2ff 100%);
+                    border-width: root.zone.mode == 1 ? 1.5px : root.zone.mode == 2 ? 2px : 0;
+                    border-color: root.zone.mode == 2 ? (row-touch.has-hover || root.expanded ? Theme.text : #ffffff40) : Theme.text-3;
+                    animate border-color { duration: 120ms; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.zone.name;
+                        font-size: 13px;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.zone.leds + " LED" + (root.zone.mode == 3 ? " · effet personnalisé" : "");
+                        font-size: 11px;
+                        color: Theme.text-3;
+                    }
+                }
+                Segmented {
+                    width: 230px;
+                    y: (parent.height - self.height) / 2;
+                    items: ["Global", "Éteinte", "Couleur"];
+                    current: root.zone.mode <= 2 ? root.zone.mode : -1;
+                    changed(i) => { root.mode(i); }
+                }
+                Rectangle {
+                    width: 16px;
+                    Path {
+                        width: 10px;
+                        height: 6px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        viewbox-width: 10;
+                        viewbox-height: 6;
+                        commands: root.expanded ? "M 1 5 L 5 1 L 9 5" : "M 1 1 L 5 5 L 9 1";
+                        stroke: Theme.text-2;
+                        stroke-width: 1.5px;
+                        fill: transparent;
+                        visible: root.zone.mode == 2;
+                    }
+                }
+            }
+        }
+        if root.expanded && root.zone.mode == 2: VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 16px;
+            ColorPanel {
+                value: root.zone.color;
+                hue: root.zone.hue;
+                sat: root.zone.sat;
+                picked(c) => { root.pick-color(c); }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: root.last ? transparent : Theme.hairline;
+            x: 44px;
+            width: parent.width - 44px;
         }
     }
 }
 
 component DevicePage inherits Page {
     in property <DeviceRow> device;
+    in-out property <int> expanded;
     callback set-enabled(bool);
     callback zone-mode(int, int);
-    callback zone-pick(int);
-    callback set-white(float, float, float);
-    callback white-preset(int);
+    callback zone-color(int, color);
 
-    heading: root.device.name;
-    description: root.device.zones.length + " zone(s). Chaque zone peut suivre l'effet global, s'éteindre ou avoir sa propre couleur.";
-
-    Card {
-        HorizontalLayout {
-            spacing: 12px;
-            VerticalLayout {
-                alignment: center;
-                Text {
-                    text: "Éclairage du périphérique";
-                    font-size: 14px;
-                    font-weight: 600;
-                }
-                Text {
-                    text: root.device.enabled ? "Allumé" : "Toutes les LED de ce périphérique sont éteintes";
-                    font-size: 12px;
-                    color: Palette.foreground.transparentize(0.4);
-                }
-            }
-            Switch {
-                checked: root.device.enabled;
-                toggled => { root.set-enabled(self.checked); }
+    Header {
+        title: root.device.name;
+        subtitle: root.device.enabled ? (root.device.zones.length + " zone" + (root.device.zones.length > 1 ? "s" : "")) : "Éteint";
+        VerticalLayout {
+            alignment: center;
+            Toggle {
+                on: root.device.enabled;
+                toggled(on) => { root.set-enabled(on); }
             }
         }
     }
 
-    Card {
-        title: "Zones";
-        for z[i] in root.device.zones: HorizontalLayout {
-            spacing: 12px;
-            height: 38px;
-            Text {
-                text: z.name;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-                color: root.device.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
-            }
-            Text {
-                text: z.leds + " LED";
-                width: 64px;
-                vertical-alignment: center;
-                color: Palette.foreground.transparentize(0.45);
-            }
-            Rectangle {
-                width: 30px;
-                if z.mode == 2: Swatch {
-                    value: z.color;
-                    clicked => { root.zone-pick(i); }
+    Section {
+        caption: "ZONES";
+        inset: 0;
+        opacity: root.device.enabled ? 1 : 0.35;
+        animate opacity { duration: 180ms; }
+        VerticalLayout {
+            for z[i] in root.device.zones: ZoneItem {
+                zone: z;
+                last: i == root.device.zones.length - 1;
+                expanded: root.expanded == i;
+                mode(m) => {
+                    root.zone-mode(i, m);
+                    root.expanded = m == 2 ? i : -1;
                 }
+                toggle-expand => { root.expanded = root.expanded == i ? -1 : i; }
+                pick-color(c) => { root.zone-color(i, c); }
             }
-            ComboBox {
-                width: 190px;
-                enabled: root.device.enabled;
-                model: z.mode == 3
-                    ? ["Effet global", "Éteinte", "Couleur fixe", "Effet personnalisé"]
-                    : ["Effet global", "Éteinte", "Couleur fixe"];
-                current-index: z.mode;
-                selected => { root.zone-mode(i, self.current-index); }
-            }
-        }
-    }
-
-    Card {
-        title: "Balance des blancs";
-        subtitle: "Les LED RGB tirent souvent vers le bleu. Réchauffez le blanc de ce périphérique pour qu'il corresponde aux autres : toutes ses couleurs sont corrigées.";
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            Button { text: "Neutre"; clicked => { root.white-preset(0); } }
-            Button { text: "Chaud"; clicked => { root.white-preset(1); } }
-            Button { text: "Très chaud"; clicked => { root.white-preset(2); } }
-            Rectangle {
-                width: 52px;
-                height: 30px;
-                border-radius: 6px;
-                background: root.device.white;
-                border-width: 1px;
-                border-color: Palette.border;
-            }
-        }
-        LabeledSlider {
-            label: "Rouge";
-            maximum: 255;
-            value: root.device.white.red;
-            changed(v) => { root.set-white(v, root.device.white.green, root.device.white.blue); }
-        }
-        LabeledSlider {
-            label: "Vert";
-            maximum: 255;
-            value: root.device.white.green;
-            changed(v) => { root.set-white(root.device.white.red, v, root.device.white.blue); }
-        }
-        LabeledSlider {
-            label: "Bleu";
-            maximum: 255;
-            value: root.device.white.blue;
-            changed(v) => { root.set-white(root.device.white.red, root.device.white.green, v); }
         }
     }
 }
@@ -413,111 +584,123 @@ component DevicePage inherits Page {
 
 export component SettingsWindow inherits Window {
     in property <[DeviceRow]> devices;
-    in property <[color]> presets;
     in property <[color]> preview;
     in property <string> effect-label;
     in property <string> status;
+    in property <bool> service-running: true;
     in property <string> version;
     in-out property <int> page: -1;
+    in-out property <int> expanded-zone: -1;
     in-out property <int> effect;
-    in-out property <color> main-color: white;
+    in-out property <color> main-color: #ffffff;
     in-out property <float> hue;
+    in-out property <float> sat;
     in-out property <float> speed: 50;
     in-out property <float> brightness: 100;
 
     callback global-changed();
-    callback pick-color();
-    pure callback hue-color(float) -> color;
     callback device-enabled(int, bool);
     callback zone-mode(int, int, int);
-    callback zone-pick(int, int);
-    callback set-white(int, float, float, float);
-    callback white-preset(int, int);
-    callback open-config-file();
+    callback zone-color(int, int, color);
 
     title: "Glint";
     icon: @image-url("glint.png");
-    preferred-width: 940px;
-    preferred-height: 660px;
+    preferred-width: 920px;
+    preferred-height: 640px;
     min-width: 780px;
     min-height: 520px;
-    background: Palette.background;
+    background: Theme.window;
+    default-font-family: "Segoe UI Variable Text";
 
     HorizontalLayout {
         // Sidebar
         Rectangle {
-            width: 250px;
-            background: Palette.alternate-background;
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                background: Palette.border;
-            }
+            width: 236px;
+            background: Theme.sidebar;
             VerticalLayout {
-                padding: 14px;
-                padding-top: 18px;
-                spacing: 4px;
+                padding: 12px;
+                padding-top: 20px;
+                spacing: 2px;
                 HorizontalLayout {
-                    padding-left: 8px;
-                    padding-bottom: 16px;
+                    padding-left: 10px;
+                    padding-bottom: 18px;
                     spacing: 10px;
                     Image {
                         source: @image-url("glint.png");
-                        width: 26px;
-                        height: 26px;
+                        width: 22px;
+                        height: 22px;
                     }
                     Text {
                         text: "Glint";
-                        font-size: 20px;
+                        font-size: 17px;
                         font-weight: 700;
+                        color: Theme.text;
                         vertical-alignment: center;
                     }
                 }
                 NavItem {
-                    text: "Éclairage global";
+                    text: "Éclairage";
                     detail: root.effect-label;
                     active: root.page == -1;
-                    clicked => { root.page = -1; }
+                    clicked => {
+                        root.page = -1;
+                        root.expanded-zone = -1;
+                    }
                 }
-                Text {
-                    text: "PÉRIPHÉRIQUES";
-                    font-size: 11px;
-                    font-weight: 600;
-                    color: Palette.foreground.transparentize(0.5);
-                    height: 34px;
-                    vertical-alignment: bottom;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    height: 36px;
+                    Text {
+                        text: "APPAREILS";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                    }
                 }
                 for d[i] in root.devices: NavItem {
                     text: d.name;
-                    detail: d.enabled ? (d.zones.length + " zone(s)") : "Éteint";
+                    detail: d.enabled ? (d.zones.length + " zone" + (d.zones.length > 1 ? "s" : "")) : "Éteint";
                     dimmed: !d.enabled;
                     active: root.page == i;
-                    clicked => { root.page = i; }
+                    clicked => {
+                        root.page = i;
+                        root.expanded-zone = -1;
+                    }
                 }
-                if root.devices.length == 0: Text {
-                    text: "Aucun périphérique détecté.";
-                    font-size: 12px;
-                    wrap: word-wrap;
-                    color: Palette.foreground.transparentize(0.5);
+                if root.devices.length == 0: HorizontalLayout {
+                    padding-left: 12px;
+                    Text {
+                        text: "Aucun appareil détecté";
+                        font-size: 12px;
+                        color: Theme.text-3;
+                    }
                 }
                 Rectangle { vertical-stretch: 1; }
-                Text {
-                    text: root.status;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                    color: Palette.foreground.transparentize(0.45);
-                }
                 HorizontalLayout {
-                    alignment: space-between;
+                    padding-left: 12px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: root.service-running ? Theme.green : Theme.orange;
+                    }
+                    Text {
+                        text: root.status;
+                        font-size: 11px;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
                     Text {
                         text: "v" + root.version;
                         font-size: 11px;
+                        color: Theme.text-3;
+                        horizontal-alignment: right;
                         vertical-alignment: center;
-                        color: Palette.foreground.transparentize(0.55);
-                    }
-                    Button {
-                        text: "Fichier de config";
-                        clicked => { root.open-config-file(); }
                     }
                 }
             }
@@ -527,24 +710,22 @@ export component SettingsWindow inherits Window {
         Rectangle {
             horizontal-stretch: 1;
             if root.page < 0: GlobalPage {
-                presets: root.presets;
                 preview: root.preview;
+                label: root.effect-label;
                 effect <=> root.effect;
                 main-color <=> root.main-color;
                 hue <=> root.hue;
+                sat <=> root.sat;
                 speed <=> root.speed;
                 brightness <=> root.brightness;
                 changed => { root.global-changed(); }
-                pick-color => { root.pick-color(); }
-                hue-color(h) => { return root.hue-color(h); }
             }
             if root.page >= 0 && root.page < root.devices.length: DevicePage {
                 device: root.devices[root.page];
+                expanded <=> root.expanded-zone;
                 set-enabled(on) => { root.device-enabled(root.page, on); }
                 zone-mode(z, m) => { root.zone-mode(root.page, z, m); }
-                zone-pick(z) => { root.zone-pick(root.page, z); }
-                set-white(r, g, b) => { root.set-white(root.page, r, g, b); }
-                white-preset(p) => { root.white-preset(root.page, p); }
+                zone-color(z, c) => { root.zone-color(root.page, z, c); }
             }
         }
     }

@@ -1,21 +1,17 @@
-//! Small Win32 helpers: wide strings, registry, single instance, shell, dialogs.
+//! Small Win32 helpers: wide strings, registry, single instance, shell.
 
-use std::cell::Cell;
 use std::io;
 use std::iter::once;
-use std::mem::{size_of, zeroed};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use glint_core::Rgb;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -161,30 +157,6 @@ pub fn open_file(path: &Path) {
             ShellExecuteW(null_mut(), open.as_ptr(), notepad.as_ptr(), arg.as_ptr(), null(), SW_SHOWNORMAL);
         }
     }
-}
-
-thread_local! {
-    /// The 16 "custom colors" slots of the color dialog, kept for the session.
-    static CUSTOM_COLORS: Cell<[u32; 16]> = const { Cell::new([0x00FF_FFFF; 16]) };
-}
-
-/// Native Windows color picker. `None` if cancelled.
-pub fn choose_color(owner: HWND, initial: Rgb) -> Option<Rgb> {
-    let mut custom = CUSTOM_COLORS.with(Cell::get);
-    // COLORREF is 0x00BBGGRR.
-    let to_ref = |c: Rgb| u32::from(c.r) | u32::from(c.g) << 8 | u32::from(c.b) << 16;
-    // SAFETY: the struct is fully initialised and `custom` outlives the modal call.
-    let picked = unsafe {
-        let mut cc: CHOOSECOLORW = zeroed();
-        cc.lStructSize = size_of::<CHOOSECOLORW>() as u32;
-        cc.hwndOwner = owner;
-        cc.rgbResult = to_ref(initial);
-        cc.lpCustColors = custom.as_mut_ptr();
-        cc.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR;
-        (ChooseColorW(&mut cc) != 0).then_some(cc.rgbResult)
-    };
-    CUSTOM_COLORS.with(|c| c.set(custom));
-    picked.map(|v| Rgb::new(v as u8, (v >> 8) as u8, (v >> 16) as u8))
 }
 
 #[cfg(test)]

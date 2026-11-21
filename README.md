@@ -13,8 +13,7 @@ executable (Rust) that drives your PC's lighting directly over USB HID.
 - **A real settings window** that costs nothing when closed: it runs as a
   separate process (about 24 MB while open) and exits when you close it.
 - **Per-device and per-zone control**: turn the fans off and keep the keyboard
-  and mouse on, give one zone its own color, correct each device's white
-  balance.
+  and mouse on, or give one zone its own color with the built-in color picker.
 - **Robust**: handles hot-plug, sleep/resume and Explorer restarts. A device that
   fails is re-detected with backoff.
 - **Safe**: never writes device flash or calibration, and never touches SMBus
@@ -36,10 +35,10 @@ one table entry. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Glint sits in the notification area.
 
-- **Left click**: the settings window. Pick the global effect, colors, speed and
-  brightness. For each device you can switch it on or off, set each zone to
-  "global effect", "off" or its own color, and adjust the white balance.
-  Changes apply live.
+- **Left click**: the settings window. Pick the global effect, a color (palette
+  or hue/saturation field), speed and brightness. For each device you can
+  switch it on or off and set each zone to "global effect", "off" or its own
+  color. Changes apply live.
 - **Right click**: a quick menu with colors, effects, brightness, on/off toggles
   per device and zone, start with Windows, and quit.
 
@@ -57,7 +56,7 @@ type = "wave"          # off | static | breathing | spectrum | wave
 argb_leds = [12, 12]   # LEDs on D_LED1 / D_LED2
 
 [devices."048D:5702"]  # motherboard
-white_point = "#FFD9B8"
+white_point = "#FFD9B8"   # optional: per-device white balance (config file only)
 
 [devices."048D:5702".zones]
 "ARGB 2 (D_LED2)" = "off"
