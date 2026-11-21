@@ -5,6 +5,7 @@
 //! glint devices         list detected devices and their zones
 //! glint color #FF0000   set every device to one color and exit
 //! glint off             turn every LED off and exit
+//! glint identify        color ARGB headers in 10-LED blocks to count LEDs
 //! ```
 
 use std::process::ExitCode;
@@ -21,7 +22,8 @@ Usage :
   glint devices          liste les périphériques détectés
   glint color <#RRGGBB>  applique une couleur fixe à tous les périphériques
   glint off              éteint toutes les LED
-  glint --version        affiche la version
+  glint identify         aide à compter les LED des prises ARGB (blocs de 10 couleurs)
+  glint --version       affiche la version
 ";
 
 pub fn run(cmd: &str, args: &[String]) -> ExitCode {
@@ -32,6 +34,7 @@ pub fn run(cmd: &str, args: &[String]) -> ExitCode {
             None => fail(&format!("couleur invalide « {hex} » (attendu #RRGGBB)")),
         },
         ("off", []) => paint(&Effect::Off),
+        ("identify", []) => identify(),
         ("-V" | "--version" | "version", []) => {
             println!("glint {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -78,13 +81,72 @@ fn devices() -> ExitCode {
 }
 
 fn paint(effect: &Effect) -> ExitCode {
-    let cfg = driver_config();
-    let mut ok = true;
-    for (key, res) in glint_drivers::detect(&cfg, |_| false) {
-        let result = res.and_then(|mut dev| {
+    paint_with(
+        &driver_config(),
+        |_| true,
+        |dev| {
             let leds: Vec<_> = dev.zones().iter().flat_map(|z| z.leds.iter().copied()).collect();
             let mut buf = vec![Rgb::BLACK; leds.len()];
             effect.render(0, &leds, &mut buf);
+            buf
+        },
+    )
+}
+
+/// Colors of the 10-LED blocks drawn by `identify`.
+const BLOCKS: &[(&str, u32)] = &[
+    ("rouge", 0xFF0000),
+    ("vert", 0x00FF00),
+    ("bleu", 0x0000FF),
+    ("jaune", 0xFFB000),
+    ("cyan", 0x00FFFF),
+    ("magenta", 0xFF00FF),
+    ("blanc", 0xFFFFFF),
+    ("orange", 0xFF3000),
+];
+
+/// Helps count the LEDs chained on each ARGB header: drives 256 LEDs per header
+/// in blocks of 10, each block in the next color of `BLOCKS`.
+fn identify() -> ExitCode {
+    let mut cfg = driver_config();
+    cfg.fusion2_strip_leds = [256, 256];
+    println!("Chaque prise ARGB est colorée par blocs de 10 LED, dans cet ordre :");
+    for (i, (name, _)) in BLOCKS.iter().enumerate() {
+        println!("  LED {:>3}–{:<3} {name}", i * 10 + 1, i * 10 + 10);
+    }
+    println!("  (puis le cycle recommence à la LED 81)\n");
+    let code = paint_with(
+        &cfg,
+        |key| key.vid == glint_drivers::fusion2::VID,
+        |dev| {
+            let mut frame = Vec::with_capacity(dev.led_count());
+            for zone in dev.zones() {
+                let is_strip = zone.name.starts_with("ARGB");
+                frame.extend((0..zone.len()).map(|i| {
+                    if is_strip {
+                        Rgb::from_u32(BLOCKS[(i / 10) % BLOCKS.len()].1)
+                    } else {
+                        Rgb::BLACK
+                    }
+                }));
+            }
+            frame
+        },
+    );
+    println!("\nNote la couleur de la dernière LED allumée sur chaque appareil, et combien de LED de cette couleur.");
+    code
+}
+
+/// Opens the devices accepted by `want` and writes the frame built by `frame`.
+fn paint_with(
+    cfg: &glint_drivers::DriverConfig,
+    want: impl Fn(glint_drivers::DeviceKey) -> bool,
+    frame: impl Fn(&dyn glint_core::Device) -> Vec<Rgb>,
+) -> ExitCode {
+    let mut ok = true;
+    for (key, res) in glint_drivers::detect(cfg, |k| !want(k)) {
+        let result = res.and_then(|mut dev| {
+            let buf = frame(dev.as_ref());
             dev.write(&buf).map(|()| dev.name().to_owned())
         });
         match result {
