@@ -28,7 +28,7 @@ executable (Rust) that drives your PC's lighting directly over USB HID.
 | Device | USB id | What works |
 |---|---|---|
 | Gigabyte RGB Fusion 2 USB (ITE IT5702 / IT8297): Z690/Z790/B760… boards | `048D:5702`, `048D:8297` | Onboard LEDs + both 5 V ARGB headers (fans, AIO, strips) |
-| Logitech G502 HERO (wired), HID++ 2.0 | `046D:C08B` | Every lighting zone |
+| Logitech G502 HERO (wired), HID++ 2.0 | `046D:C08B` | Logo |
 | SteelSeries Apex Pro TKL Gen 3 (wired) | `1038:1642` | Per-key RGB |
 | Corsair Dominator Titanium DDR5 (also Dominator Platinum / Vengeance RGB DDR5), Intel chipsets | SMBus `0x18-0x1F` | Every LED of every stick (optional RAM service) |
 

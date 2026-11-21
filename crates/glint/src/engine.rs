@@ -224,7 +224,8 @@ impl Engine {
             match res {
                 Ok(dev) => {
                     let leds: Vec<Led> = dev.zones().iter().flat_map(|z| z.leds.iter().copied()).collect();
-                    log!("device {key}: {} ({} LEDs)", dev.name(), leds.len());
+                    let n = leds.len();
+                    log!("device {key}: {} ({n} LED{})", dev.name(), if n == 1 { "" } else { "s" });
                     let buf = vec![Rgb::BLACK; leds.len()];
                     self.slots.push(Slot { key, id: key.to_string(), buf, leds, dev, failures: 0 });
                     added = true;

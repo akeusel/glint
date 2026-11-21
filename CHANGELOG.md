@@ -28,6 +28,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   - size of the file and of the messages from the settings window.
 
 ### Fixed
+- Logitech G502 HERO: only the logo is shown. The firmware also lists a "primary" zone that has no LED on this mouse.
 - The shared SMBus mutex, when the RAM service creates it, can now still be used by monitoring tools running as administrator.
 
 ## [0.1.0]

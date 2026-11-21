@@ -27,6 +27,10 @@
 | 3 setZoneEffect | `zone, idx, R, G, B, ramp…` |
 | 8 setSwControl | `01 01` = software control, `00 00` = release |
 
+Locations: `0x01` primary, `0x02` logo. The G502 HERO lists both, but only
+the logo has an LED, so Glint hides its primary zone (`PHANTOM_ZONES` in
+`hidpp.rs`) and never writes to it.
+
 ## 0x8071 (fallback)
 
 - Function 5 `01 03 05`: take software control.

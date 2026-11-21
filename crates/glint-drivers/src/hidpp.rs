@@ -36,6 +36,10 @@ const ONBOARD_MODE_DEVICE: u8 = 0x01;
 const ONBOARD_MODE_HOST: u8 = 0x02;
 const EFFECT_ID_STATIC: u16 = 0x0001;
 
+/// Zones a firmware lists that have no LED on the device, as (PID, location).
+/// The G502 HERO reports a "primary" zone, but only its logo lights up.
+const PHANTOM_ZONES: &[(u16, u16)] = &[(0xC08B, 0x01)];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backend {
     /// 0x8070: zone ids + the per-zone index of the "static" effect.
@@ -159,6 +163,18 @@ impl<H: Hid> Hidpp<H> {
             return Err(Error::Unsupported("no HID++ lighting feature".into()));
         }
 
+        // Drop the zones this model does not physically have: they would show
+        // up in the UI as controls that change nothing.
+        let pid = dev.hid.info().pid;
+        let keep: Vec<bool> = locations.iter().map(|&l| !PHANTOM_ZONES.contains(&(pid, l))).collect();
+        let mut kept = keep.iter().copied();
+        dev.zone_ids.retain(|_| kept.next().unwrap_or(true));
+        if let Backend::ColorLed { static_idx, .. } = &mut dev.backend {
+            let mut kept = keep.iter().copied();
+            static_idx.retain(|_| kept.next().unwrap_or(true));
+        }
+        let locations: Vec<u16> = locations.into_iter().zip(&keep).filter_map(|(l, &k)| k.then_some(l)).collect();
+
         let n = locations.len().max(1) as f32;
         dev.zones = locations
             .iter()
@@ -254,7 +270,13 @@ mod tests {
     /// Fake G502: ROOT at 0, 0x8070 at index 5, 0x8100 at index 9, 2 zones
     /// (primary, logo); the static effect is at index 1.
     fn fake_mouse() -> MockHid {
-        let mut hid = MockHid::new(MockHid::info(20, 20, 0));
+        fake_mouse_with_pid(0)
+    }
+
+    fn fake_mouse_with_pid(pid: u16) -> MockHid {
+        let mut info = MockHid::info(20, 20, 0);
+        info.pid = pid;
+        let mut hid = MockHid::new(info);
         hid.on_write = Some(Box::new(|req: &[u8]| {
             let (fi, fun) = (req[2], req[3]);
             let mut r = vec![0u8; 20];
@@ -301,6 +323,17 @@ mod tests {
         m.write(&[Rgb::new(10, 20, 30), Rgb::WHITE]).unwrap();
         assert_eq!(m.hid.writes.len(), before + 3, "only the changed zone is sent");
         assert_eq!(m.hid.writes.last().unwrap()[4], 1);
+    }
+
+    #[test]
+    fn hides_phantom_zones() {
+        let mut m = Hidpp::open(fake_mouse_with_pid(0xC08B), "G502 HERO").unwrap();
+        assert_eq!(m.zones().iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["Logo"]);
+        assert_eq!(m.backend, Backend::ColorLed { fi: 5, static_idx: vec![1] });
+        let before = m.hid.writes.len();
+        m.write(&[Rgb::new(1, 2, 3)]).unwrap();
+        assert_eq!(m.hid.writes.len(), before + 1);
+        assert_eq!(m.hid.writes[before][4], 1, "written to the logo zone (id 1), never to the primary one");
     }
 
     #[test]
