@@ -1446,10 +1446,28 @@ version = "0.1.0"
 dependencies = [
  "glint-core",
  "glint-hid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "glint-hid"
+version = "0.1.0"
+dependencies = [
+ "glint-core",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "glint-ramd"
+version = "0.1.0"
+dependencies = [
+ "glint-core",
+ "glint-smbus",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "glint-smbus"
 version = "0.1.0"
 dependencies = [
  "glint-core",

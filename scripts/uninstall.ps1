@@ -25,6 +25,10 @@ if (-not $Quiet) {
 if (Test-Path $exe) { & $exe quit | Out-Null }
 Get-Process glint -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
 
+if (Get-Service GlintRam -ErrorAction SilentlyContinue) {
+    & (Join-Path $dest 'ram-service.ps1') -Uninstall
+}
+
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' Glint -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Glint' -Recurse -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'Glint.lnk') -ErrorAction SilentlyContinue

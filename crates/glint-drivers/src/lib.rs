@@ -5,6 +5,8 @@
 //! that table, so adding a device = one module + one table entry.
 
 pub mod apex;
+#[cfg(windows)]
+pub mod corsair_ram;
 pub mod fusion2;
 pub mod hidpp;
 
@@ -37,6 +39,7 @@ pub use registry::detect;
 
 #[cfg(windows)]
 mod registry {
+    use glint_core::ram_proto::{self, CORSAIR_VID};
     use glint_core::{Error, Result};
     use glint_hid::{HidDevice, HidInfo};
 
@@ -97,6 +100,16 @@ mod registry {
                     Ok(infos) => out.push((key, (d.open)(&infos, cfg))),
                     Err(e) => out.push((key, Err(e))),
                 }
+            }
+        }
+        // RAM goes through the privileged service rather than USB.
+        let ram_open =
+            ram_proto::MODELS.iter().flat_map(|m| m.pids).any(|&pid| skip(DeviceKey { vid: CORSAIR_VID, pid }));
+        if !ram_open {
+            match corsair_ram::CorsairRam::open() {
+                Ok(Some(ram)) => out.push((ram.key(), Ok(Box::new(ram)))),
+                Ok(None) => {}
+                Err(e) => out.push((DeviceKey { vid: CORSAIR_VID, pid: 0 }, Err(e))),
             }
         }
         out

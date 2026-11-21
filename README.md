@@ -16,9 +16,10 @@ executable (Rust) that drives your PC's lighting directly over USB HID.
   and mouse on, or give one zone its own color with the built-in color picker.
 - **Robust**: handles hot-plug, sleep/resume and Explorer restarts. A device that
   fails is re-detected with backoff.
-- **Safe**: never writes device flash or calibration, and never touches SMBus
-  (RAM). Every change is volatile, and quitting hands control back to the
-  firmware.
+- **Safe**: never writes device flash or calibration. Every change is volatile,
+  and quitting hands control back to the firmware. RAM lighting is optional and
+  isolated in a tiny service that can only reach the RGB controllers: the SPD
+  and the voltage regulator are unreachable by construction (see below).
 
 ## Supported hardware
 
@@ -27,6 +28,7 @@ executable (Rust) that drives your PC's lighting directly over USB HID.
 | Gigabyte RGB Fusion 2 USB (ITE IT5702 / IT8297): Z690/Z790/B760… boards | `048D:5702`, `048D:8297` | Onboard LEDs + both 5 V ARGB headers (fans, AIO, strips) |
 | Logitech G502 HERO (wired), HID++ 2.0 | `046D:C08B` | Every lighting zone |
 | SteelSeries Apex Pro TKL Gen 3 (wired) | `1038:1642` | Per-key RGB |
+| Corsair Dominator Titanium DDR5 (also Dominator Platinum / Vengeance RGB DDR5), Intel chipsets | SMBus `0x18-0x1F` | Every LED of every stick (optional RAM service) |
 
 Adding a device means writing one module in `crates/glint-drivers` and adding
 one table entry. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -85,6 +87,31 @@ The script builds Glint, closes the running instance, and installs it to
 `%LOCALAPPDATA%\Programs\Glint` (per-user, no admin rights). It creates the
 Start-menu shortcut and the "Installed apps" entry, and keeps your settings. Run
 it again to update. Uninstall from Windows Settings → Apps.
+
+### RAM lighting (optional)
+
+RAM sits on the SMBus, which only an administrator can reach. The bus also
+carries the memory's SPD (timings) and PMIC (voltage regulator). So Glint
+handles RAM in a separate, minimal Windows service, `glint-ramd`, and the app
+itself stays unprivileged. The service:
+
+- uses the signed [PawnIO](https://pawnio.eu) driver and refuses any module
+  that doesn't match a pinned SHA-256;
+- can only reach addresses `0x18-0x1F` and a handful of volatile registers. The
+  allowlist is enforced on every transaction and tested exhaustively;
+- refuses to run unless the firmware reports Corsair DDR5 modules and the
+  chipset write-protects the SPD;
+- takes no address or register from the app. The app can only send each stick
+  its colors.
+
+```powershell
+winget install --id namazso.PawnIO -e
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -WithRam
+```
+
+`glint-ramd probe` (as administrator) prints a read-only diagnosis: driver,
+chipset, SPD protection, slots and controllers. Uninstalling Glint also removes
+the service.
 
 ## Building
 

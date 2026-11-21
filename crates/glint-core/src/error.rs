@@ -13,6 +13,8 @@ pub enum Error {
     NotFound,
     /// The device does not support the requested operation.
     Unsupported(String),
+    /// Refused by a safety policy before reaching the hardware.
+    Forbidden(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -31,6 +33,7 @@ impl fmt::Display for Error {
             Self::Timeout => f.write_str("device did not answer in time"),
             Self::NotFound => f.write_str("device not found"),
             Self::Unsupported(m) => write!(f, "unsupported: {m}"),
+            Self::Forbidden(m) => write!(f, "refused by safety policy: {m}"),
         }
     }
 }

@@ -1,0 +1,29 @@
+[package]
+name = "glint-smbus"
+description = "Guarded SMBus access for Glint's RAM service: PawnIO backend, safety policy, Corsair DDR5 protocol."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# In-memory simulated RAM sticks, for tests of crates built on this one.
+mock = []
+
+[dependencies]
+glint-core.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]
+
+[lints]
+workspace = true

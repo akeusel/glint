@@ -6,6 +6,8 @@ crates/
   glint-hid       Hid trait + Win32 backend (cfgmgr32 + hid.dll) + MockHid            (the only FFI for devices)
   glint-drivers   fusion2 / hidpp / apex drivers, generic over Hid, + registry         (protocol logic, unit-tested)
   glint           the app: tray + engine, settings window (Slint), config, IPC, CLI
+  glint-smbus     Smbus trait, safety policy, PawnIO i801 backend, Corsair DDR5, SMBIOS  (privileged side only)
+  glint-ramd      the RAM service: SCM glue, pipe server, diagnostics                  (the only admin process)
 ```
 
 Dependencies only point down: `glint → glint-drivers → glint-hid → glint-core`.
@@ -35,6 +37,55 @@ memory back.
   `config.toml`, so edits made from the tray menu show up in the window.
 - Registered window messages `Glint.OpenSettings` (a second launch opens the
   window) and `Glint.Quit` (clean exit for the updater).
+
+## RAM: privilege separation
+
+RAM lighting sits on the SMBus. The same bus carries the memory's SPD EEPROM
+(timings) and its PMIC (voltage regulator), and it is only reachable by an
+administrator through a kernel driver. So it is isolated in a separate, tiny,
+optional service:
+
+```
+ glint (user) ──\\.\pipe\Glint.Ram──▶ glint-ramd (GlintRam service, SYSTEM)
+  corsair_ram.rs   ram_proto frames      ram.rs ─▶ corsair.rs ─▶ policy::check ─▶ PawnIO SmbusI801
+```
+
+- **Narrow protocol** (`glint-core/ram_proto.rs`): a client can list sticks and
+  send a stick exactly its number of colors. It never sends an address or a
+  register. Parsing is strict, the frame size is fixed, and there is one client
+  at a time.
+- **Allowlist in the backend** (`glint-smbus/policy.rs`): every transaction is
+  checked inside the bus backend.
+  - Addresses: only `0x18-0x1F`, the Corsair RGB controllers.
+  - Registers: only the few that identify a controller, read its info block or
+    push volatile colors.
+  - The SPD, PMIC, thermal sensor, RCD, bootloader and stored-configuration
+    registers are unreachable, and a test enumerates all of them.
+- **Preconditions** (`glint-ramd/bus.rs`): all of these must hold first.
+  - The firmware's SMBIOS reports Corsair DDR5 modules.
+  - The PawnIO module matches a pinned SHA-256.
+  - The controller is Intel.
+  - The chipset write-protects the SPD (SPD_WD).
+  - Each controller's info block passes its CRC and names a known Corsair DDR5
+    product with direct mode.
+  - There are no more controllers than Corsair modules.
+- **Runtime safety**:
+  - Glint takes the system-wide SMBus mutex (`Global\Access_SMBUS.HTP.Method`)
+    shared with HWiNFO, LibreHardwareMonitor and the others.
+  - Each stick gets at most 50 frames/s.
+  - A stick is dropped after 3 consecutive failures.
+  - After sleep, every stick is re-identified before it is written to.
+- **Hardening**:
+  - The service is installed in `Program Files` (admin-only), with a quoted
+    path.
+  - It keeps only the privileges it needs.
+  - The pipe DACL gives the interactive user read and write data, with no
+    instance creation, and rejects remote clients.
+  - The client checks that the server runs in session 0 and connects at
+    `SECURITY_IDENTIFICATION`, so the server cannot impersonate it.
+
+Without the service, the RAM driver finds nothing and Glint behaves exactly as
+before.
 
 ## Data flow
 

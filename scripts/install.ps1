@@ -8,12 +8,15 @@
     - Installs to %LOCALAPPDATA%\Programs\Glint (per-user, no admin rights).
     - Creates the Start-menu shortcut and the "Apps > Installed apps" entry.
     - Keeps the user's settings (%APPDATA%\Glint) and the autostart choice.
+    - -WithRam also installs the RAM lighting service (one admin prompt); an
+      already installed RAM service is updated automatically.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+    powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -WithRam
 #>
 [CmdletBinding()]
-param([switch]$NoBuild)
+param([switch]$NoBuild, [switch]$WithRam)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,6 +48,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $built $exe -Force
 Copy-Item (Join-Path $root 'assets\glint.ico') $dest -Force
 Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $dest -Force
+Copy-Item (Join-Path $PSScriptRoot 'ram-service.ps1') $dest -Force
 $version = [regex]::Match((Get-Content -Raw (Join-Path $root 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 
 Step 'Raccourci du menu Démarrer'
@@ -77,6 +81,15 @@ Set-ItemProperty $uninstallKey NoRepair 1 -Type DWord
 # Keep "start with Windows" pointing at the installed exe if it was enabled.
 $run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Glint
 if ($run -and $run -ne "`"$exe`"") { Set-ItemProperty $runKey Glint "`"$exe`"" }
+
+if ($WithRam -or (Get-Service GlintRam -ErrorAction SilentlyContinue)) {
+    Step 'Service RAM (demande les droits administrateur)'
+    if (-not (Test-Path (Join-Path $root 'third_party\pawnio\SmbusI801.bin'))) {
+        & (Join-Path $PSScriptRoot 'fetch-pawnio-module.ps1')
+    }
+    & (Join-Path $PSScriptRoot 'ram-service.ps1') -Source $root
+    if ($LASTEXITCODE) { Write-Warning "Le service RAM n'a pas pu être installé." }
+}
 
 Step 'Démarrage'
 Start-Process $exe

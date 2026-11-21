@@ -1,0 +1,31 @@
+[package]
+name = "glint-ramd"
+description = "Glint RAM service: the small privileged process that owns the SMBus and drives Corsair DDR5 lighting."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glint-core.workspace = true
+glint-smbus.workspace = true
+
+[dev-dependencies]
+glint-smbus = { workspace = true, features = ["mock"] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+]
+
+[lints]
+workspace = true

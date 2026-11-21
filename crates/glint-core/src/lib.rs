@@ -16,6 +16,7 @@ pub mod device;
 pub mod effect;
 pub mod error;
 pub mod layout;
+pub mod ram_proto;
 pub mod scene;
 
 pub use color::Rgb;
