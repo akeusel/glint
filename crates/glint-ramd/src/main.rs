@@ -155,7 +155,16 @@ glint-ramd - Glint RAM lighting service (administrator)
             Ok(s) => s,
             Err(status) => return fail(format!("no usable RAM ({status:?}); run `glint-ramd probe`")),
         };
-        for (name, c) in [("red", [255, 0, 0]), ("green", [0, 255, 0]), ("blue", [0, 0, 255]), ("white", [255; 3])] {
+        let colors = [
+            ("red", [255, 0, 0]),
+            ("green", [0, 255, 0]),
+            ("blue", [0, 0, 255]),
+            ("yellow", [255, 255, 0]),
+            ("cyan", [0, 255, 255]),
+            ("magenta", [255, 0, 255]),
+            ("white", [255; 3]),
+        ];
+        for (name, c) in colors {
             println!("{name}");
             for (i, s) in sticks.iter().enumerate() {
                 let rgb: Vec<u8> = c.repeat(usize::from(s.leds));
@@ -163,11 +172,11 @@ glint-ramd - Glint RAM lighting service (administrator)
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        // LED order check: light only the top LED of each stick.
+        // LED order check: first half (LED 0 = "top") red, second half blue.
         for (i, s) in sticks.iter().enumerate() {
-            let mut rgb = vec![0u8; usize::from(s.leds) * 3];
-            rgb[..3].copy_from_slice(&[255, 255, 255]);
-            println!("top LED only, stick {i}: {:?}", ram.set_colors(i as u8, &rgb));
+            let n = usize::from(s.leds);
+            let rgb: Vec<u8> = (0..n).flat_map(|j| if j < n / 2 { [255, 0, 0] } else { [0, 0, 255] }).collect();
+            println!("half red (LED 0 side) / half blue, stick {i}: {:?}", ram.set_colors(i as u8, &rgb));
         }
         0
     }
