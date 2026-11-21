@@ -39,7 +39,7 @@ function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
 function Remove-RamService {
     if (Get-Service $name -ErrorAction SilentlyContinue) {
-        Step 'Arrêt du service RAM'
+        Step 'Stopping the RAM service'
         Stop-Service $name -Force -ErrorAction SilentlyContinue
         (Get-Service $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(10))
         sc.exe delete $name | Out-Null
@@ -50,7 +50,7 @@ try {
     if ($Uninstall) {
         Remove-RamService
         Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host 'Service RAM désinstallé.' -ForegroundColor Green
+        Write-Host 'RAM service uninstalled.' -ForegroundColor Green
         exit 0
     }
 
@@ -60,34 +60,34 @@ try {
     $pin = (Get-Content (Join-Path $Source 'third_party\pawnio\SmbusI801.bin.sha256') -Raw).Trim().ToLower()
 
     if (-not (Get-Service PawnIO -ErrorAction SilentlyContinue)) {
-        throw "Le pilote PawnIO n'est pas installé. Lancez : winget install --id namazso.PawnIO -e"
+        throw "The PawnIO driver is not installed. Run: winget install --id namazso.PawnIO -e"
     }
-    if (-not (Test-Path $built)) { throw "Exécutable introuvable : $built (lancez scripts\install.ps1)" }
+    if (-not (Test-Path $built)) { throw "Executable not found: $built (run scripts\install.ps1)" }
     if (-not (Test-Path $module)) { throw "Module introuvable : $module (lancez scripts\fetch-pawnio-module.ps1)" }
     if ((Get-FileHash $module -Algorithm SHA256).Hash.ToLower() -ne $pin) { throw 'SmbusI801.bin : empreinte inattendue.' }
 
     Remove-RamService
 
-    Step "Installation dans $dest"
+    Step "Installing to $dest"
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item $built $exe -Force
     Copy-Item $module (Join-Path $dest 'SmbusI801.bin') -Force
 
-    Step 'Création du service'
+    Step 'Creating the service'
     # Quoted path: a path with spaces must never be ambiguous for the SCM.
     New-Service -Name $name -BinaryPathName "`"$exe`"" -DisplayName 'Glint RAM' -StartupType Automatic `
-        -Description 'Éclairage de la RAM pour Glint. Seul composant privilégié de Glint ; aucun accès réseau.' | Out-Null
+        -Description 'RAM lighting for Glint. The only privileged part of Glint; no network access.' | Out-Null
     sc.exe failure $name reset= 86400 actions= restart/5000/restart/30000// | Out-Null
     # Drop every privilege the service does not need.
     sc.exe privs $name SeChangeNotifyPrivilege/SeCreateGlobalPrivilege | Out-Null
     sc.exe sidtype $name unrestricted | Out-Null
 
-    Step 'Démarrage du service'
+    Step 'Starting the service'
     Start-Service $name
-    Write-Host 'Service RAM installé.' -ForegroundColor Green
+    Write-Host 'RAM service installed.' -ForegroundColor Green
     exit 0
 } catch {
     Write-Host "Erreur : $_" -ForegroundColor Red
-    Read-Host 'Entrée pour fermer' | Out-Null # the elevated window would vanish otherwise
+    Read-Host 'Press Enter to close' | Out-Null # the elevated window would vanish otherwise
     exit 1
 }

@@ -57,7 +57,7 @@ impl Inventory {
         }
         let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
         let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, format!("# Généré par Glint : périphériques détectés.\n\n{text}"))?;
+        fs::write(&tmp, format!("# Written by Glint: detected devices.\n\n{text}"))?;
         fs::rename(&tmp, path)
     }
 }

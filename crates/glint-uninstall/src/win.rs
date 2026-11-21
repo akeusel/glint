@@ -10,9 +10,11 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use glint_core::app;
+use glint_core::i18n::{Lang, Language};
 use glint_core::ram_proto::SERVICE_NAME;
 use windows_sys::core::{GUID, PWSTR};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, MAX_PATH, S_OK};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -92,6 +94,18 @@ impl Paths {
     }
 }
 
+/// The language the user chose in Glint (`config.toml`), else Windows'.
+pub fn lang(data: Option<&Path>) -> Lang {
+    const MAX_CONFIG: u64 = 1 << 20;
+    let choice = data
+        .map(|d| d.join("config.toml"))
+        .filter(|f| std::fs::metadata(f).is_ok_and(|m| m.len() <= MAX_CONFIG))
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map_or(Language::System, |text| Language::from_config_text(&text));
+    // SAFETY: no arguments.
+    choice.resolve(Lang::from_langid(unsafe { GetUserDefaultUILanguage() }))
+}
+
 // ---------------------------------------------------------------- dialogs --
 
 struct Dialog<'a> {
@@ -141,28 +155,40 @@ fn task_dialog(d: &Dialog<'_>) -> (i32, bool) {
 }
 
 /// Asks for confirmation. `Some(purge)` to proceed, `None` if cancelled.
-pub fn confirm(service: bool, purge: bool) -> Option<bool> {
-    let mut content = String::from(
+pub fn confirm(l: Lang, service: bool, purge: bool) -> Option<bool> {
+    let mut content = String::from(l.tr(
+        "Glint will be removed from this computer. Your devices' lighting will go back to its original settings.",
         "Glint sera supprimé de cet ordinateur. L'éclairage de vos appareils reviendra à ses réglages d'origine.",
-    );
+    ));
     if service {
-        content
-            .push_str("\n\nLe service d'éclairage de la RAM sera aussi retiré : Windows demandera une autorisation.");
+        content.push_str(l.tr(
+            "\n\nThe RAM lighting service will be removed as well: Windows will ask for permission.",
+            "\n\nLe service d'éclairage de la RAM sera aussi retiré : Windows demandera une autorisation.",
+        ));
     }
     let (button, purge) = task_dialog(&Dialog {
-        instruction: "Désinstaller Glint ?",
+        instruction: l.tr("Uninstall Glint?", "Désinstaller Glint ?"),
         content: &content,
-        action: Some("Désinstaller"),
-        checkbox: Some(("Supprimer aussi mes réglages (couleurs, effets)", purge)),
+        action: Some(l.tr("Uninstall", "Désinstaller")),
+        checkbox: Some((
+            l.tr("Also delete my settings (colors, effects)", "Supprimer aussi mes réglages (couleurs, effets)"),
+            purge,
+        )),
     });
     (button == ID_UNINSTALL).then_some(purge)
 }
 
-pub fn done(problems: &[&str]) {
+pub fn done(l: Lang, problems: &[&str]) {
     let (instruction, content) = if problems.is_empty() {
-        ("Glint a été désinstallé.", String::from("Merci d'avoir utilisé Glint."))
+        (
+            l.tr("Glint has been uninstalled.", "Glint a été désinstallé."),
+            String::from(l.tr("Thank you for using Glint.", "Merci d'avoir utilisé Glint.")),
+        )
     } else {
-        ("Glint a été désinstallé, avec des réserves.", problems.join("\n"))
+        (
+            l.tr("Glint was uninstalled, with some issues.", "Glint a été désinstallé, avec des réserves."),
+            problems.join("\n"),
+        )
     };
     task_dialog(&Dialog { instruction, content: &content, action: None, checkbox: None });
 }

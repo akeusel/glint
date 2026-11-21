@@ -108,6 +108,25 @@ before.
   per-device (`enabled`, `white_point`) and per-zone (`global`, `off`, or a
   custom effect) settings.
 
+## Languages
+
+Glint speaks English and French (`glint-core/i18n.rs`). `language` in
+`config.toml` is `system` (Windows' display language), `en` or `fr`.
+
+- **Settings window**: texts are English in `ui/settings.slint`, wrapped in
+  `@tr()`. The French catalog, `crates/glint/translations/fr/LC_MESSAGES/glint.po`,
+  is compiled into the exe (no file is read at run time).
+  `slint::select_bundled_translation` switches the window live.
+- **Rust texts** (tray menu, CLI, uninstaller): `lang.tr("English", "Français")`
+  pairs next to the code that shows them, so a missing translation does not
+  compile.
+- **Zone names** are keys in `config.toml`, so drivers name zones in English
+  and `i18n::zone_label` translates them for display only. Configs that use
+  the former French names are migrated when loaded.
+
+To add a language: add a `Lang` variant and a `.po` catalog, and give
+`Lang::tr` one more argument. The compiler then lists every text to translate.
+
 ## Design rules
 
 1. **No network, ever.** No crate that can open sockets.

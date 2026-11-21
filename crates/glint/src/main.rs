@@ -60,6 +60,6 @@ fn main() -> ExitCode {
 
 #[cfg(not(windows))]
 fn main() -> ExitCode {
-    eprintln!("Glint ne fonctionne que sous Windows.");
+    eprintln!("Glint runs on Windows only.");
     ExitCode::FAILURE
 }

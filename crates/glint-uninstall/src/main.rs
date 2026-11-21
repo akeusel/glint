@@ -74,10 +74,11 @@ fn run(opts: Options) -> std::process::ExitCode {
     use std::process::ExitCode;
 
     let paths = win::Paths::resolve();
+    let l = win::lang(paths.data.as_deref());
     let service = win::ram_service_installed();
     let mut purge = opts.purge;
     if !opts.quiet {
-        match win::confirm(service, purge) {
+        match win::confirm(l, service, purge) {
             Some(p) => purge = p,
             None => {
                 win::delete_self_if_temp();
@@ -89,7 +90,10 @@ fn run(opts: Options) -> std::process::ExitCode {
     let mut problems = Vec::new();
     win::stop_glint(paths.install.as_deref());
     if service && !win::run_elevated(win::REMOVE_SERVICE_FLAG) {
-        problems.push("Le service RAM n'a pas été retiré (droits administrateur refusés).");
+        problems.push(l.tr(
+            "The RAM service was not removed (administrator rights were declined).",
+            "Le service RAM n'a pas été retiré (droits administrateur refusés).",
+        ));
     }
     win::remove_registration(paths.programs.as_deref());
     if let Some(data) = &paths.data {
@@ -97,12 +101,15 @@ fn run(opts: Options) -> std::process::ExitCode {
     }
     if let Some(dir) = &paths.install {
         if !remove_dir_patiently(dir) {
-            problems.push("Le dossier du programme n'a pas pu être entièrement supprimé.");
+            problems.push(l.tr(
+                "The program folder could not be removed completely.",
+                "Le dossier du programme n'a pas pu être entièrement supprimé.",
+            ));
         }
     }
 
     if !opts.quiet {
-        win::done(&problems);
+        win::done(l, &problems);
     }
     win::delete_self_if_temp();
     if problems.is_empty() {

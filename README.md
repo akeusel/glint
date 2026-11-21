@@ -14,6 +14,8 @@ executable (Rust) that drives your PC's lighting directly over USB HID.
   separate process (about 24 MB while open) and exits when you close it.
 - **Per-device and per-zone control**: turn the fans off and keep the keyboard
   and mouse on, or give one zone its own color with the built-in color picker.
+- **English and French**: follows the Windows display language, or the one you
+  pick in the settings.
 - **Robust**: handles hot-plug, sleep/resume and Explorer restarts. A device that
   fails is re-detected with backoff.
 - **Safe**: never writes device flash or calibration. Every change is volatile,
@@ -40,9 +42,10 @@ Glint sits in the notification area.
 - **Left click**: the settings window. Pick the global effect, a color (palette
   or hue/saturation field), speed and brightness. For each device you can
   switch it on or off and set each zone to "global effect", "off" or its own
-  color. Changes apply live.
+  color. Changes apply live. The **General** page has "Start with Windows" and
+  the language (same as Windows, English or French).
 - **Right click**: a quick menu with colors, effects, brightness, on/off toggles
-  per device and zone, start with Windows, and quit.
+  per device and zone, start with Windows, language, and quit.
 
 Settings live in `%APPDATA%\Glint\config.toml`. The file is readable by humans,
 and the window keeps it up to date:
@@ -50,6 +53,7 @@ and the window keeps it up to date:
 ```toml
 brightness = 100
 fps = 30
+language = "system"    # system | en | fr
 
 [effect]
 type = "wave"          # off | static | breathing | spectrum | wave

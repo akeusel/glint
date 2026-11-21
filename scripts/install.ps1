@@ -31,20 +31,20 @@ $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
 if (-not $NoBuild) {
-    Step 'Compilation (release)'
+    Step 'Building (release)'
     Push-Location $root
-    try { cargo build --release --locked; if ($LASTEXITCODE) { throw 'cargo build a échoué' } }
+    try { cargo build --release --locked; if ($LASTEXITCODE) { throw 'cargo build failed' } }
     finally { Pop-Location }
 }
-foreach ($f in $built, $builtUninstaller) { if (-not (Test-Path $f)) { throw "Exécutable introuvable : $f" } }
+foreach ($f in $built, $builtUninstaller) { if (-not (Test-Path $f)) { throw "Executable not found: $f" } }
 
-Step 'Fermeture de Glint'
+Step 'Closing Glint'
 if (Test-Path $exe) { & $exe quit | Out-Null }
 # Older builds don't understand `quit`: fall back to stopping the process.
 Get-Process glint -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } |
     ForEach-Object { $_ | Stop-Process -Force; $_.WaitForExit(5000) | Out-Null }
 
-Step "Installation dans $dest"
+Step "Installing to $dest"
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $built $exe -Force
 Copy-Item $builtUninstaller (Join-Path $dest 'uninstall.exe') -Force
@@ -54,17 +54,17 @@ foreach ($old in 'glint.ico', 'uninstall.ps1', 'ram-service.ps1') {
 }
 $version = [regex]::Match((Get-Content -Raw (Join-Path $root 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 
-Step 'Raccourci du menu Démarrer'
+Step 'Start menu shortcut'
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($shortcut)
 $lnk.TargetPath = $exe
 $lnk.Arguments = 'settings'
 $lnk.WorkingDirectory = $dest
 $lnk.IconLocation = "$exe,0"
-$lnk.Description = 'Glint – contrôle RGB ultra-léger'
+$lnk.Description = 'Glint – ultra-light RGB lighting control'
 $lnk.Save()
 
-Step 'Entrée « Applications installées »'
+Step '"Installed apps" entry'
 New-Item -Force $uninstallKey | Out-Null
 $size = [int]((Get-ChildItem $dest | Measure-Object Length -Sum).Sum / 1KB)
 $props = @{
@@ -86,14 +86,14 @@ $run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Glint
 if ($run -and $run -ne "`"$exe`"") { Set-ItemProperty $runKey Glint "`"$exe`"" }
 
 if ($WithRam -or (Get-Service GlintRam -ErrorAction SilentlyContinue)) {
-    Step 'Service RAM (demande les droits administrateur)'
+    Step 'RAM service (asks for administrator rights)'
     if (-not (Test-Path (Join-Path $root 'third_party\pawnio\SmbusI801.bin'))) {
         & (Join-Path $PSScriptRoot 'fetch-pawnio-module.ps1')
     }
     & (Join-Path $PSScriptRoot 'ram-service.ps1') -Source $root
-    if ($LASTEXITCODE) { Write-Warning "Le service RAM n'a pas pu être installé." }
+    if ($LASTEXITCODE) { Write-Warning "The RAM service could not be installed." }
 }
 
-Step 'Démarrage'
+Step 'Starting Glint'
 Start-Process $exe
-Write-Host "Glint $version installé." -ForegroundColor Green
+Write-Host "Glint $version installed." -ForegroundColor Green

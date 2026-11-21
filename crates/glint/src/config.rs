@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use glint_core::i18n::{migrate_zone_name, Language};
 use glint_core::{DeviceScene, Effect, Rgb, Scene, ZoneMode};
 use glint_drivers::DriverConfig;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,8 @@ pub struct Config {
     pub brightness: u8,
     /// Frame rate for animated effects (static effects cost nothing).
     pub fps: u8,
+    /// Interface language: `system`, `en` or `fr`.
+    pub language: Language,
     pub effect: Effect,
     pub gigabyte: GigabyteConfig,
     /// Per-device overrides, by device id (`VID:PID`).
@@ -37,6 +40,7 @@ impl Default for Config {
         Self {
             brightness: 100,
             fps: 30,
+            language: Language::System,
             effect: Effect::Static { color: Rgb::WHITE },
             gigabyte: GigabyteConfig::default(),
             devices: BTreeMap::new(),
@@ -51,12 +55,13 @@ impl Default for GigabyteConfig {
 }
 
 const HEADER: &str = "\
-# Glint – configuration.
-# Modifiable à la main, puis menu « Recharger la configuration ».
+# Glint configuration.
+# Editable by hand; then use \"Reload configuration\" in the tray menu.
 #
-# effect.type : off | static | breathing | spectrum | wave
-# [devices.\"VID:PID\"]          enabled, white_point (balance des blancs)
-# [devices.\"VID:PID\".zones]    \"Nom de zone\" = \"global\" | \"off\" | { type = …, … }
+# language     system | en | fr
+# effect.type  off | static | breathing | spectrum | wave
+# [devices.\"VID:PID\"]        enabled, white_point (white balance)
+# [devices.\"VID:PID\".zones]  \"Zone name\" = \"global\" | \"off\" | { type = …, … }
 ";
 
 /// Bounds on what a config may contain (far above any real setup).
@@ -85,7 +90,7 @@ impl Config {
     /// A broken file is reported and left untouched (defaults are used).
     pub fn load(path: &Path) -> Result<Self, String> {
         if fs::metadata(path).is_ok_and(|m| m.len() > Self::MAX_TEXT_LEN as u64) {
-            return Err("configuration trop volumineuse".into());
+            return Err("the file is too large".into());
         }
         match fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
@@ -100,7 +105,7 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > Self::MAX_TEXT_LEN {
-            return Err(format!("configuration trop volumineuse ({} octets)", text.len()));
+            return Err(format!("the configuration is too large ({} bytes)", text.len()));
         }
         toml::from_str::<Self>(text).map(Self::sanitized).map_err(|e| e.to_string())
     }
@@ -138,6 +143,13 @@ impl Config {
         }
         for d in self.devices.values_mut() {
             d.zones.retain(|name, _| name_ok(name));
+            // Zones saved under their former French names keep their settings.
+            let legacy: Vec<_> = d.zones.keys().filter_map(|k| Some((k.clone(), migrate_zone_name(k)?))).collect();
+            for (old, new) in legacy {
+                if let Some(mode) = d.zones.remove(&old) {
+                    d.zones.entry(new).or_insert(mode);
+                }
+            }
             while d.zones.len() > MAX_ZONES {
                 d.zones.pop_last();
             }
@@ -234,6 +246,20 @@ mod tests {
         assert_eq!((c.brightness, c.fps), (100, 1));
         assert_eq!(c.brightness_level(), 255);
         assert_eq!(Config { brightness: 50, ..Config::default() }.brightness_level(), 128);
+    }
+
+    #[test]
+    fn language_and_legacy_zone_names() {
+        let c = Config::parse(
+            "language = \"fr\"\n[devices.\"1038:1642\".zones]\nClavier = \"off\"\n\"Barrette 1\" = \"off\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.language, Language::French);
+        let zones: Vec<_> = c.devices["1038:1642"].zones.keys().map(String::as_str).collect();
+        assert_eq!(zones, ["DIMM 1", "Keyboard"]);
+        assert!(c.to_toml().starts_with("brightness = 100\nfps = 30\nlanguage = \"fr\"\n"));
+        assert_eq!(Config::parse("").unwrap().language, Language::System);
+        assert!(Config::parse("language = \"de\"").is_err());
     }
 
     #[test]

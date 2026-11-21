@@ -16,6 +16,8 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use glint_core::app::{RUN_KEY, RUN_VALUE};
+use glint_core::i18n::{Lang, Language};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
@@ -25,6 +27,12 @@ const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 pub fn restrict_dll_search() {
     // SAFETY: process-wide flag, set before any dynamic load.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+/// The language to display for the user's choice (`System` follows Windows).
+pub fn lang(choice: Language) -> Lang {
+    // SAFETY: no arguments.
+    choice.resolve(Lang::from_langid(unsafe { GetUserDefaultUILanguage() }))
 }
 
 pub fn wide(s: &str) -> Vec<u16> {

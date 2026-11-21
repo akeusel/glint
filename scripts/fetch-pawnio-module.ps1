@@ -29,7 +29,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("glint-pawnio-" + [guid]::NewGuid()
 New-Item -ItemType Directory $tmp | Out-Null
 try {
     $zip = Join-Path $tmp 'modules.zip'
-    Write-Host "Téléchargement de PawnIO.Modules $version"
+    Write-Host "Downloading PawnIO.Modules $version"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
     $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
@@ -43,13 +43,13 @@ try {
     $sha = (Get-FileHash $found[0].FullName -Algorithm SHA256).Hash.ToLower()
     if ($Pin) {
         Set-Content $pinFile $sha -Encoding ascii
-        Write-Host "Empreinte enregistrée : $sha"
+        Write-Host "Pinned hash saved: $sha"
     } elseif ($sha -ne (Get-Content $pinFile -Raw).Trim().ToLower()) {
-        throw "SmbusI801.bin ne correspond pas à l'empreinte attendue ($sha) : abandon."
+        throw "SmbusI801.bin does not match the pinned hash ($sha): aborting."
     }
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item $found[0].FullName $module -Force
-    Write-Host "Module prêt : $module" -ForegroundColor Green
+    Write-Host "Module ready: $module" -ForegroundColor Green
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

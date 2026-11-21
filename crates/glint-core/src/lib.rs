@@ -16,6 +16,7 @@ pub mod color;
 pub mod device;
 pub mod effect;
 pub mod error;
+pub mod i18n;
 pub mod layout;
 pub mod ram_proto;
 pub mod scene;

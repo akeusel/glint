@@ -210,7 +210,7 @@ fn layout(sticks: &[StickInfo]) -> Vec<Zone> {
             let x = if sticks.len() > 1 { i as f32 / cols } else { 0.5 };
             let rows = usize::from(s.leds).saturating_sub(1).max(1) as f32;
             let leds = (0..usize::from(s.leds)).map(|j| Led::new(x, j as f32 / rows)).collect();
-            Zone::new(format!("Barrette {}", i + 1), leds)
+            Zone::new(format!("DIMM {}", i + 1), leds)
         })
         .collect()
 }
@@ -253,7 +253,7 @@ mod tests {
     fn one_column_per_stick() {
         let z = layout(&[StickInfo { pid: 0x0800, leds: 12 }; 2]);
         assert_eq!(z.len(), 2);
-        assert_eq!(z[1].name, "Barrette 2");
+        assert_eq!(z[1].name, "DIMM 2");
         assert_eq!(z[0].leds[0], Led::new(0.0, 0.0));
         assert_eq!(z[1].leds[11], Led::new(1.0, 1.0));
     }

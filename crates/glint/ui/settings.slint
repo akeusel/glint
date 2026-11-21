@@ -6,6 +6,9 @@
 //
 // Design: dark, quiet, few controls. Custom controls (segmented control,
 // toggle, slider, color field) instead of stock widgets, one fixed palette.
+//
+// Texts are English, wrapped in @tr(); French lives in translations/fr (bundled
+// at build time, switched live by Rust).
 
 import { ScrollView } from "std-widgets.slint";
 
@@ -388,7 +391,7 @@ component GlobalPage inherits Page {
     callback changed();
 
     Header {
-        title: "Éclairage";
+        title: @tr("Lighting");
         subtitle: root.label;
     }
 
@@ -402,9 +405,9 @@ component GlobalPage inherits Page {
     }
 
     Section {
-        caption: "EFFET";
+        caption: @tr("EFFECT");
         Segmented {
-            items: ["Fixe", "Respiration", "Spectre", "Vague", "Éteint"];
+            items: [@tr("Solid"), @tr("Breathing"), @tr("Spectrum"), @tr("Wave"), @tr("Off")];
             current: root.effect;
             changed(i) => {
                 root.effect = i;
@@ -414,7 +417,7 @@ component GlobalPage inherits Page {
     }
 
     if root.effect <= 1: Section {
-        caption: "COULEUR";
+        caption: @tr("COLOR");
         ColorPanel {
             value: root.main-color;
             hue: root.hue;
@@ -427,9 +430,9 @@ component GlobalPage inherits Page {
     }
 
     Section {
-        caption: "RÉGLAGES";
+        caption: @tr("ADJUSTMENTS");
         if root.effect >= 1 && root.effect <= 3: Labeled {
-            label: "Vitesse";
+            label: @tr("Speed");
             value-text: round(root.speed) + " %";
             Track {
                 value <=> root.speed;
@@ -437,7 +440,7 @@ component GlobalPage inherits Page {
             }
         }
         Labeled {
-            label: "Luminosité";
+            label: @tr("Brightness");
             value-text: round(root.brightness) + " %";
             Track {
                 value <=> root.brightness;
@@ -490,7 +493,7 @@ component ZoneItem inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: root.zone.leds + " LED" + (root.zone.mode == 3 ? " · effet personnalisé" : "");
+                        text: @tr("{n} LED" | "{n} LEDs" % root.zone.leds) + (root.zone.mode == 3 ? " · " + @tr("custom effect") : "");
                         font-size: 11px;
                         color: Theme.text-3;
                     }
@@ -498,7 +501,7 @@ component ZoneItem inherits Rectangle {
                 Segmented {
                     width: 230px;
                     y: (parent.height - self.height) / 2;
-                    items: ["Global", "Éteinte", "Couleur"];
+                    items: [@tr("Global"), @tr("zone" => "Off"), @tr("Color")];
                     current: root.zone.mode <= 2 ? root.zone.mode : -1;
                     changed(i) => { root.mode(i); }
                 }
@@ -549,7 +552,7 @@ component DevicePage inherits Page {
 
     Header {
         title: root.device.name;
-        subtitle: root.device.enabled ? (root.device.zones.length + " zone" + (root.device.zones.length > 1 ? "s" : "")) : "Éteint";
+        subtitle: root.device.enabled ? @tr("{n} zone" | "{n} zones" % root.device.zones.length) : @tr("Off");
         VerticalLayout {
             alignment: center;
             Toggle {
@@ -560,7 +563,7 @@ component DevicePage inherits Page {
     }
 
     Section {
-        caption: "ZONES";
+        caption: @tr("ZONES");
         inset: 0;
         opacity: root.device.enabled ? 1 : 0.35;
         animate opacity { duration: 180ms; }
@@ -580,6 +583,67 @@ component DevicePage inherits Page {
     }
 }
 
+/// A setting with a title and a one-line explanation; the control goes last.
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: 13px;
+            color: Theme.text;
+        }
+        Text {
+            text: root.detail;
+            font-size: 11px;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+component GeneralPage inherits Page {
+    in property <bool> autostart;
+    in property <int> language;
+    callback autostart-toggled(bool);
+    callback language-chosen(int);
+
+    Header {
+        title: @tr("General");
+        subtitle: @tr("Startup and language");
+    }
+
+    Section {
+        caption: @tr("STARTUP");
+        SettingRow {
+            title: @tr("Start with Windows");
+            detail: @tr("Glint opens quietly in the notification area when you sign in.");
+            VerticalLayout {
+                alignment: center;
+                Toggle {
+                    on: root.autostart;
+                    toggled(on) => { root.autostart-toggled(on); }
+                }
+            }
+        }
+    }
+
+    Section {
+        caption: @tr("LANGUAGE");
+        Segmented {
+            // Language names are written in their own language.
+            items: [@tr("Same as Windows"), "English", "Français"];
+            current: root.language;
+            changed(i) => { root.language-chosen(i); }
+        }
+    }
+}
+
 // ── Window ─────────────────────────────────────────────────────────────────
 
 export component SettingsWindow inherits Window {
@@ -589,6 +653,10 @@ export component SettingsWindow inherits Window {
     in property <string> status;
     in property <bool> service-running: true;
     in property <string> version;
+    in property <bool> autostart;
+    // Index into Rust's `Language::ALL`: same as Windows, English, French.
+    in property <int> language;
+    // -2 = General, -1 = Lighting, >= 0 = a device.
     in-out property <int> page: -1;
     in-out property <int> expanded-zone: -1;
     in-out property <int> effect;
@@ -602,6 +670,8 @@ export component SettingsWindow inherits Window {
     callback device-enabled(int, bool);
     callback zone-mode(int, int, int);
     callback zone-color(int, int, color);
+    callback autostart-toggled(bool);
+    callback language-chosen(int);
 
     title: "Glint";
     icon: @image-url("glint.png");
@@ -639,7 +709,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: "Éclairage";
+                    text: @tr("Lighting");
                     detail: root.effect-label;
                     active: root.page == -1;
                     clicked => {
@@ -651,7 +721,7 @@ export component SettingsWindow inherits Window {
                     padding-left: 12px;
                     height: 36px;
                     Text {
-                        text: "APPAREILS";
+                        text: @tr("DEVICES");
                         font-size: 11px;
                         font-weight: 600;
                         color: Theme.text-3;
@@ -660,7 +730,7 @@ export component SettingsWindow inherits Window {
                 }
                 for d[i] in root.devices: NavItem {
                     text: d.name;
-                    detail: d.enabled ? (d.zones.length + " zone" + (d.zones.length > 1 ? "s" : "")) : "Éteint";
+                    detail: d.enabled ? @tr("{n} zone" | "{n} zones" % d.zones.length) : @tr("Off");
                     dimmed: !d.enabled;
                     active: root.page == i;
                     clicked => {
@@ -671,14 +741,21 @@ export component SettingsWindow inherits Window {
                 if root.devices.length == 0: HorizontalLayout {
                     padding-left: 12px;
                     Text {
-                        text: "Aucun appareil détecté";
+                        text: @tr("No device detected");
                         font-size: 12px;
                         color: Theme.text-3;
                     }
                 }
                 Rectangle { vertical-stretch: 1; }
+                NavItem {
+                    text: @tr("General");
+                    detail: @tr("Startup, language");
+                    active: root.page == -2;
+                    clicked => { root.page = -2; }
+                }
                 HorizontalLayout {
                     padding-left: 12px;
+                    padding-top: 12px;
                     spacing: 8px;
                     Rectangle {
                         width: 7px;
@@ -709,7 +786,7 @@ export component SettingsWindow inherits Window {
         // Content
         Rectangle {
             horizontal-stretch: 1;
-            if root.page < 0: GlobalPage {
+            if root.page == -1: GlobalPage {
                 preview: root.preview;
                 label: root.effect-label;
                 effect <=> root.effect;
@@ -719,6 +796,12 @@ export component SettingsWindow inherits Window {
                 speed <=> root.speed;
                 brightness <=> root.brightness;
                 changed => { root.global-changed(); }
+            }
+            if root.page == -2: GeneralPage {
+                autostart: root.autostart;
+                language: root.language;
+                autostart-toggled(on) => { root.autostart-toggled(on); }
+                language-chosen(i) => { root.language-chosen(i); }
             }
             if root.page >= 0 && root.page < root.devices.length: DevicePage {
                 device: root.devices[root.page];

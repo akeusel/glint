@@ -75,7 +75,7 @@ impl<H: Hid> Apex<H> {
         let leds = KEYS.iter().map(|&(_, x, y)| Led::new(x / WIDTH, y / HEIGHT)).collect();
         Ok(Self {
             hid,
-            zones: vec![Zone::new("Clavier", leds)],
+            zones: vec![Zone::new("Keyboard", leds)],
             cache: FrameCache::new(KEYS.len()),
             pkt: Vec::with_capacity(HEADER + KEYS.len() * 4),
         })

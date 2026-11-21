@@ -93,12 +93,12 @@ fn request<H: Hid>(hid: &mut H, rx: &mut [u8; 64], fi: u8, func: u8, params: &[u
 
 fn zone_name(location: u16, index: usize) -> String {
     match location {
-        0x01 => "Principal".into(),
+        0x01 => "Main".into(),
         0x02 => "Logo".into(),
-        0x03 => "Gauche".into(),
-        0x04 => "Droite".into(),
-        0x05 => "Combiné".into(),
-        0x06..=0x0B => format!("Groupe {}", location - 5),
+        0x03 => "Left".into(),
+        0x04 => "Right".into(),
+        0x05 => "Combined".into(),
+        0x06..=0x0B => format!("Group {}", location - 5),
         _ => format!("Zone {}", index + 1),
     }
 }
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn discovers_zones_and_sets_colors() {
         let mut m = Hidpp::open(fake_mouse(), "G502").unwrap();
-        assert_eq!(m.zones().iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["Principal", "Logo"]);
+        assert_eq!(m.zones().iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["Main", "Logo"]);
         assert_eq!(m.backend, Backend::ColorLed { fi: 5, static_idx: vec![1, 1] });
         assert!(m.hid.writes.iter().any(|w| w[2] == 9 && w[3] >> 4 == 1 && w[4] == ONBOARD_MODE_HOST));
 

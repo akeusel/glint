@@ -1,0 +1,98 @@
+# French translation of Glint's settings window (ui/settings.slint).
+# Bundled into glint.exe at build time; no file is read at run time.
+msgid ""
+msgstr ""
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Lighting"
+msgstr "Éclairage"
+
+msgid "EFFECT"
+msgstr "EFFET"
+
+msgid "Solid"
+msgstr "Fixe"
+
+msgid "Breathing"
+msgstr "Respiration"
+
+msgid "Spectrum"
+msgstr "Spectre"
+
+msgid "Wave"
+msgstr "Vague"
+
+msgid "Off"
+msgstr "Éteint"
+
+msgctxt "zone"
+msgid "Off"
+msgstr "Éteinte"
+
+msgid "COLOR"
+msgstr "COULEUR"
+
+msgid "ADJUSTMENTS"
+msgstr "RÉGLAGES"
+
+msgid "Speed"
+msgstr "Vitesse"
+
+msgid "Brightness"
+msgstr "Luminosité"
+
+msgid "{n} LED"
+msgid_plural "{n} LEDs"
+msgstr[0] "{n} LED"
+msgstr[1] "{n} LED"
+
+msgid "custom effect"
+msgstr "effet personnalisé"
+
+msgid "Global"
+msgstr "Global"
+
+msgid "Color"
+msgstr "Couleur"
+
+msgid "{n} zone"
+msgid_plural "{n} zones"
+msgstr[0] "{n} zone"
+msgstr[1] "{n} zones"
+
+msgid "ZONES"
+msgstr "ZONES"
+
+msgid "DEVICES"
+msgstr "APPAREILS"
+
+msgid "No device detected"
+msgstr "Aucun appareil détecté"
+
+msgid "General"
+msgstr "Général"
+
+msgid "Startup, language"
+msgstr "Démarrage, langue"
+
+msgid "Startup and language"
+msgstr "Démarrage et langue"
+
+msgid "STARTUP"
+msgstr "DÉMARRAGE"
+
+msgid "Start with Windows"
+msgstr "Démarrer avec Windows"
+
+msgid "Glint opens quietly in the notification area when you sign in."
+msgstr "Glint s’ouvre discrètement dans la zone de notification à l’ouverture de session."
+
+msgid "LANGUAGE"
+msgstr "LANGUE"
+
+msgid "Same as Windows"
+msgstr "Comme Windows"

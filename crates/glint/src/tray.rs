@@ -15,6 +15,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use glint_core::i18n::{self, Lang, Language};
 use glint_core::{Effect, Rgb, ZoneMode};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -62,21 +63,42 @@ mod id {
     pub const SETTINGS: u32 = 11;
     pub const COLOR: u32 = 100;
     pub const BRIGHTNESS: u32 = 200;
+    pub const LANGUAGE: u32 = 300;
     /// Per-device / per-zone toggles, indexes into `App::menu_targets`.
     pub const DYNAMIC: u32 = 1000;
 }
 
-pub const PRESETS: &[(&str, u32)] = &[
-    ("Blanc", 0xFFFFFF),
-    ("Blanc chaud", 0xFFC08A),
-    ("Rouge", 0xFF0000),
-    ("Orange", 0xFF4000),
-    ("Jaune", 0xFFB000),
-    ("Vert", 0x00FF00),
-    ("Cyan", 0x00FFFF),
-    ("Bleu", 0x0000FF),
-    ("Violet", 0x8000FF),
-    ("Rose", 0xFF0080),
+pub struct Preset {
+    pub en: &'static str,
+    pub fr: &'static str,
+    pub rgb: u32,
+}
+
+impl Preset {
+    pub fn name(&self, lang: Lang) -> &'static str {
+        lang.tr(self.en, self.fr)
+    }
+
+    pub fn color(&self) -> Rgb {
+        Rgb::from_u32(self.rgb)
+    }
+}
+
+const fn preset(en: &'static str, fr: &'static str, rgb: u32) -> Preset {
+    Preset { en, fr, rgb }
+}
+
+pub const PRESETS: &[Preset] = &[
+    preset("White", "Blanc", 0xFFFFFF),
+    preset("Warm white", "Blanc chaud", 0xFFC08A),
+    preset("Red", "Rouge", 0xFF0000),
+    preset("Orange", "Orange", 0xFF4000),
+    preset("Yellow", "Jaune", 0xFFB000),
+    preset("Green", "Vert", 0x00FF00),
+    preset("Cyan", "Cyan", 0x00FFFF),
+    preset("Blue", "Bleu", 0x0000FF),
+    preset("Purple", "Violet", 0x8000FF),
+    preset("Pink", "Rose", 0xFF0080),
 ];
 const BRIGHTNESS_STEPS: &[u8] = &[100, 75, 50, 25, 10];
 
@@ -103,6 +125,8 @@ struct App {
     hwnd: HWND,
     engine: EngineHandle,
     config: Config,
+    /// Display language, resolved from `config.language`.
+    lang: Lang,
     path: PathBuf,
     board: Option<String>,
     icon: HICON,
@@ -225,6 +249,7 @@ pub fn run() -> ExitCode {
         let app = App {
             hwnd,
             engine,
+            lang: sys::lang(config.language),
             config,
             path,
             board,
@@ -239,7 +264,8 @@ pub fn run() -> ExitCode {
         with_app(|a| {
             a.add_icon();
             if let Some(e) = config_error {
-                a.balloon("Configuration invalide", &format!("Valeurs par défaut utilisées.\n{e}"));
+                let (title, body) = a.invalid_config_text();
+                a.balloon(title, &format!("{body}\n{e}"));
             }
         });
 
@@ -371,16 +397,26 @@ fn quit(hwnd: HWND) {
     }
 }
 
-pub fn effect_label(e: &Effect) -> String {
+pub fn effect_label(e: &Effect, lang: Lang) -> String {
     match e {
-        Effect::Off => "Éteint".into(),
+        Effect::Off => lang.tr("Off", "Éteint").into(),
         Effect::Static { color } => PRESETS
             .iter()
-            .find(|p| Rgb::from_u32(p.1) == *color)
-            .map_or_else(|| format!("Couleur {color}"), |p| p.0.to_owned()),
-        Effect::Breathing { .. } => "Respiration".into(),
-        Effect::Spectrum { .. } => "Spectre".into(),
-        Effect::Wave { .. } => "Vague arc-en-ciel".into(),
+            .find(|p| p.color() == *color)
+            .map_or_else(|| format!("{} {color}", lang.tr("Color", "Couleur")), |p| p.name(lang).to_owned()),
+        Effect::Breathing { .. } => lang.tr("Breathing", "Respiration").into(),
+        Effect::Spectrum { .. } => lang.tr("Spectrum", "Spectre").into(),
+        Effect::Wave { .. } => lang.tr("Rainbow wave", "Vague arc-en-ciel").into(),
+    }
+}
+
+/// A language choice, as menus and the settings window list it. Language
+/// names are written in their own language.
+pub fn language_name(choice: Language, lang: Lang) -> &'static str {
+    match choice {
+        Language::System => lang.tr("Same as Windows", "Comme Windows"),
+        Language::English => "English",
+        Language::French => "Français",
     }
 }
 
@@ -412,7 +448,14 @@ impl App {
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icon;
         let devices = self.devices.lock().map(|s| s.len()).unwrap_or(0);
-        let tip = format!("Glint – {} · {devices} périphérique(s)", effect_label(&self.config.effect));
+        let tip = format!(
+            "Glint – {} · {devices} {}",
+            effect_label(&self.config.effect, self.lang),
+            self.lang.tr(
+                if devices == 1 { "device" } else { "devices" },
+                if devices > 1 { "appareils" } else { "appareil" }
+            )
+        );
         sys::copy_wide(&mut d.szTip, &tip);
         d
     }
@@ -493,6 +536,7 @@ impl App {
         if let Some(c) = new.effect.color() {
             self.last_color = c;
         }
+        self.lang = sys::lang(new.language);
         self.config = new;
         self.engine.send(Command::SetScene(self.config.scene()));
         // SAFETY: our own window; re-arming an existing timer just resets it.
@@ -513,93 +557,114 @@ impl App {
             Ok(new) => self.apply_config(new),
             Err(e) => {
                 log!("reload: {e}");
-                self.balloon("Configuration invalide", &e);
+                self.balloon(self.invalid_config_text().0, &e);
             }
         }
     }
 
+    fn invalid_config_text(&self) -> (&'static str, &'static str) {
+        let l = self.lang;
+        (
+            l.tr("Invalid configuration", "Configuration invalide"),
+            l.tr("Defaults are in use.", "Valeurs par défaut utilisées."),
+        )
+    }
+
     fn build_menu(&mut self) -> HMENU {
         let e = self.config.effect.clone();
+        let l = self.lang;
         let devices = self.devices.lock().map(|s| s.clone()).unwrap_or_default();
         self.menu_targets.clear();
         // SAFETY: every handle comes from CreatePopupMenu; submenus are owned
         // by their parent and destroyed with it.
         unsafe {
             let menu = CreatePopupMenu();
-            append(menu, MF_STRING, id::SETTINGS as usize, "Ouvrir Glint…");
+            append(menu, MF_STRING, id::SETTINGS as usize, l.tr("Open Glint…", "Ouvrir Glint…"));
             SetMenuDefaultItem(menu, id::SETTINGS, 0);
             append(menu, MF_SEPARATOR, 0, "");
 
             let colors = CreatePopupMenu();
-            for (i, &(name, hex)) in PRESETS.iter().enumerate() {
-                let on = matches!(e, Effect::Static { color } if color == Rgb::from_u32(hex));
-                append(colors, MF_STRING | checked(on), (id::COLOR + i as u32) as usize, name);
+            for (i, p) in PRESETS.iter().enumerate() {
+                let on = matches!(e, Effect::Static { color } if color == p.color());
+                append(colors, MF_STRING | checked(on), (id::COLOR + i as u32) as usize, p.name(l));
             }
             append(colors, MF_SEPARATOR, 0, "");
-            append(colors, MF_STRING, id::SETTINGS as usize, "Plus de couleurs…");
-            append(menu, MF_POPUP | checked(matches!(e, Effect::Static { .. })), colors as usize, "Couleur fixe");
-            append(
-                menu,
-                MF_STRING | checked(matches!(e, Effect::Breathing { .. })),
-                id::BREATHING as usize,
-                "Respiration",
-            );
-            append(menu, MF_STRING | checked(matches!(e, Effect::Spectrum { .. })), id::SPECTRUM as usize, "Spectre");
-            append(menu, MF_STRING | checked(matches!(e, Effect::Wave { .. })), id::WAVE as usize, "Vague arc-en-ciel");
-            append(menu, MF_STRING | checked(matches!(e, Effect::Off)), id::OFF as usize, "Tout éteindre");
+            append(colors, MF_STRING, id::SETTINGS as usize, l.tr("More colors…", "Plus de couleurs…"));
+            let solid = checked(matches!(e, Effect::Static { .. }));
+            append(menu, MF_POPUP | solid, colors as usize, l.tr("Solid color", "Couleur fixe"));
+            let effects = [
+                (matches!(e, Effect::Breathing { .. }), id::BREATHING, l.tr("Breathing", "Respiration")),
+                (matches!(e, Effect::Spectrum { .. }), id::SPECTRUM, l.tr("Spectrum", "Spectre")),
+                (matches!(e, Effect::Wave { .. }), id::WAVE, l.tr("Rainbow wave", "Vague arc-en-ciel")),
+                (matches!(e, Effect::Off), id::OFF, l.tr("All off", "Tout éteindre")),
+            ];
+            for (on, cmd, text) in effects {
+                append(menu, MF_STRING | checked(on), cmd as usize, text);
+            }
 
             let bright = CreatePopupMenu();
             for (i, &b) in BRIGHTNESS_STEPS.iter().enumerate() {
                 let on = self.config.brightness == b;
                 append(bright, MF_STRING | checked(on), (id::BRIGHTNESS + i as u32) as usize, &format!("{b} %"));
             }
-            append(menu, MF_POPUP, bright as usize, &format!("Luminosité ({} %)", self.config.brightness));
+            let title = format!("{} ({} %)", l.tr("Brightness", "Luminosité"), self.config.brightness);
+            append(menu, MF_POPUP, bright as usize, &title);
             append(menu, MF_SEPARATOR, 0, "");
 
             let dev_menu = CreatePopupMenu();
             if devices.is_empty() {
-                append(dev_menu, MF_STRING | MF_GRAYED, 0, "Aucun périphérique détecté");
+                append(dev_menu, MF_STRING | MF_GRAYED, 0, l.tr("No device detected", "Aucun appareil détecté"));
             }
             for d in &devices {
                 let settings = self.config.devices.get(&d.id).cloned().unwrap_or_default();
                 let sub = CreatePopupMenu();
-                append(
-                    sub,
-                    MF_STRING | checked(settings.enabled),
-                    self.target(MenuTarget::Device(d.id.clone())),
-                    "Allumé",
-                );
+                let target = self.target(MenuTarget::Device(d.id.clone()));
+                append(sub, MF_STRING | checked(settings.enabled), target, l.tr("On", "Allumé"));
                 append(sub, MF_SEPARATOR, 0, "");
                 let zone_flags = if settings.enabled { 0 } else { MF_GRAYED };
                 for z in &d.zones {
                     let mode = settings.zone(&z.name);
+                    let name = i18n::zone_label(l, &z.name);
                     let label = match mode {
-                        ZoneMode::Custom(_) => format!("{} (effet propre)", z.name),
-                        _ => z.name.clone(),
+                        ZoneMode::Custom(_) => format!("{name} ({})", l.tr("own effect", "effet propre")),
+                        _ => name.into_owned(),
                     };
                     let target = self.target(MenuTarget::Zone(d.id.clone(), z.name.clone()));
                     append(sub, MF_STRING | zone_flags | checked(*mode != ZoneMode::Off), target, &label);
                 }
                 append(dev_menu, MF_POPUP | checked(settings.enabled), sub as usize, &d.name);
             }
-            append(menu, MF_POPUP, dev_menu as usize, &format!("Périphériques ({})", devices.len()));
+            let title = format!("{} ({})", l.tr("Devices", "Appareils"), devices.len());
+            append(menu, MF_POPUP, dev_menu as usize, &title);
             append(menu, MF_SEPARATOR, 0, "");
 
+            let autostart = checked(sys::autostart_enabled());
             append(
                 menu,
-                MF_STRING | checked(sys::autostart_enabled()),
+                MF_STRING | autostart,
                 id::AUTOSTART as usize,
-                "Démarrer avec Windows",
+                l.tr("Start with Windows", "Démarrer avec Windows"),
             );
-            append(menu, MF_STRING, id::OPEN_CONFIG as usize, "Ouvrir le fichier de configuration");
-            append(menu, MF_STRING, id::RELOAD as usize, "Recharger la configuration");
-            append(menu, MF_STRING, id::OPEN_LOG as usize, "Ouvrir le journal");
+            let langs = CreatePopupMenu();
+            for (i, choice) in Language::ALL.into_iter().enumerate() {
+                let on = checked(self.config.language == choice);
+                append(langs, MF_STRING | on, (id::LANGUAGE + i as u32) as usize, language_name(choice, l));
+            }
+            append(menu, MF_POPUP, langs as usize, l.tr("Language", "Langue"));
             append(menu, MF_SEPARATOR, 0, "");
-            append(menu, MF_STRING, id::QUIT as usize, "Quitter");
+            append(
+                menu,
+                MF_STRING,
+                id::OPEN_CONFIG as usize,
+                l.tr("Open configuration file", "Ouvrir le fichier de configuration"),
+            );
+            append(menu, MF_STRING, id::RELOAD as usize, l.tr("Reload configuration", "Recharger la configuration"));
+            append(menu, MF_STRING, id::OPEN_LOG as usize, l.tr("Open log", "Ouvrir le journal"));
+            append(menu, MF_SEPARATOR, 0, "");
+            append(menu, MF_STRING, id::QUIT as usize, l.tr("Quit", "Quitter"));
             menu
         }
     }
-
     /// Registers a dynamic menu target and returns its command id.
     fn target(&mut self, t: MenuTarget) -> usize {
         self.menu_targets.push(t);
@@ -639,10 +704,15 @@ impl App {
             id::OPEN_LOG => sys::open_file(&Config::dir().join("glint.log")),
             id::RELOAD => self.reload(),
             c if (id::COLOR..id::COLOR + PRESETS.len() as u32).contains(&c) => {
-                self.set_effect(Effect::Static { color: Rgb::from_u32(PRESETS[(c - id::COLOR) as usize].1) });
+                self.set_effect(Effect::Static { color: PRESETS[(c - id::COLOR) as usize].color() });
             }
             c if (id::BRIGHTNESS..id::BRIGHTNESS + BRIGHTNESS_STEPS.len() as u32).contains(&c) => {
                 self.config.brightness = BRIGHTNESS_STEPS[(c - id::BRIGHTNESS) as usize];
+                self.commit();
+            }
+            c if (id::LANGUAGE..id::LANGUAGE + Language::ALL.len() as u32).contains(&c) => {
+                self.config.language = Language::from_index((c - id::LANGUAGE) as usize);
+                self.lang = sys::lang(self.config.language);
                 self.commit();
             }
             c if c >= id::DYNAMIC => self.toggle((c - id::DYNAMIC) as usize),

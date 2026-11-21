@@ -53,7 +53,7 @@ const fn led(name: &'static str, index: u8) -> OnboardLed {
 
 /// Board-specific onboard LEDs (from the board name in SMBIOS).
 pub fn onboard_layout(board: Option<&str>) -> &'static [OnboardLed] {
-    const Z790_AORUS_PRO_X: &[OnboardLed] = &[led("Cache I/O", 0), led("Cache I/O (bas)", 3), led("LED_C", 4)];
+    const Z790_AORUS_PRO_X: &[OnboardLed] = &[led("I/O shield", 0), led("I/O shield (lower)", 3), led("LED_C", 4)];
     const GENERIC: &[OnboardLed] =
         &[led("LED 1", 0), led("LED 2", 1), led("LED 3", 2), led("LED 4", 3), led("LED 5", 4), led("LED 8", 7)];
 

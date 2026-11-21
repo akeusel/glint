@@ -15,6 +15,7 @@ use std::ptr::null;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use glint_core::i18n::{self, Lang, Language};
 use glint_core::{Effect, Rgb, Zone, ZoneMode};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel,
@@ -42,6 +43,8 @@ const WM_COPYDATA: u32 = 0x004A;
 
 struct State {
     config: Config,
+    /// Display language, resolved from `config.language`.
+    lang: Lang,
     inventory: Inventory,
     config_stamp: Option<SystemTime>,
     inventory_stamp: Option<SystemTime>,
@@ -167,8 +170,10 @@ pub fn run() -> ExitCode {
         }
     };
 
+    let config = Config::load(&Config::path()).unwrap_or_default();
     let state = Rc::new(RefCell::new(State {
-        config: Config::load(&Config::path()).unwrap_or_default(),
+        lang: sys::lang(config.language),
+        config,
         inventory: Inventory::load(),
         config_stamp: stamp(&Config::path()),
         inventory_stamp: stamp(&Inventory::path()),
@@ -182,7 +187,7 @@ pub fn run() -> ExitCode {
     });
 
     let bridge = ui.global::<Bridge>();
-    let presets: Vec<slint::Color> = PRESETS.iter().map(|p| to_color(Rgb::from_u32(p.1))).collect();
+    let presets: Vec<slint::Color> = PRESETS.iter().map(|p| to_color(p.color())).collect();
     bridge.set_presets(ModelRc::new(VecModel::from(presets)));
     bridge.set_spectrum(spectrum_image());
     bridge.on_hs_color(|h, s| to_color(Rgb::from_hsv(h, s, 1.0)));
@@ -190,9 +195,11 @@ pub fn run() -> ExitCode {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_devices(models.devices.clone().into());
     ui.set_preview(models.preview.clone().into());
+    ui.set_autostart(sys::autostart_enabled());
     {
         let s = state.borrow();
-        show_global(&ui, &s.config);
+        show_language(&ui, &s);
+        show_global(&ui, &s);
         models.sync(&s);
         draw_preview(&models.preview, &s);
         show_status(&ui, &s);
@@ -230,12 +237,16 @@ pub fn run() -> ExitCode {
                 s.config_stamp = cfg_stamp;
                 if let Ok(cfg) = Config::load(&Config::path()) {
                     if cfg != s.config {
+                        s.lang = sys::lang(cfg.language);
                         s.config = cfg;
-                        show_global(&ui, &s.config);
+                        show_language(&ui, &s);
+                        show_global(&ui, &s);
                         dirty = true;
                     }
                 }
             }
+            // The tray menu can change it too.
+            ui.set_autostart(sys::autostart_enabled());
             if dirty {
                 models.sync(&s);
                 draw_preview(&models.preview, &s);
@@ -255,7 +266,18 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn show_global(ui: &SettingsWindow, cfg: &Config) {
+/// Switches the window's texts (Slint translations, then the texts Rust
+/// builds) to the current language.
+fn show_language(ui: &SettingsWindow, s: &State) {
+    if let Err(e) = slint::select_bundled_translation(s.lang.code()) {
+        log!("translation {}: {e}", s.lang.code());
+    }
+    ui.set_language(s.config.language.index() as i32);
+    ui.set_effect_label(effect_label(&s.config.effect, s.lang).into());
+}
+
+fn show_global(ui: &SettingsWindow, s: &State) {
+    let cfg = &s.config;
     let (kind, color, period_ms) = match &cfg.effect {
         Effect::Static { color } => (0, *color, None),
         Effect::Breathing { color, period_ms } => (1, *color, Some(*period_ms)),
@@ -274,10 +296,10 @@ fn show_global(ui: &SettingsWindow, cfg: &Config) {
         ui.set_speed(speed_of(p));
     }
     ui.set_brightness(f32::from(cfg.brightness));
-    ui.set_effect_label(effect_label(&cfg.effect).into());
+    ui.set_effect_label(effect_label(&cfg.effect, s.lang).into());
 }
 
-fn zone_row(name: &str, leds: usize, mode: &ZoneMode) -> ZoneRow {
+fn zone_row(name: &str, leds: usize, mode: &ZoneMode, lang: Lang) -> ZoneRow {
     let (mode, color) = match mode {
         ZoneMode::Global => (0, Rgb::WHITE),
         ZoneMode::Off => (1, Rgb::BLACK),
@@ -285,7 +307,8 @@ fn zone_row(name: &str, leds: usize, mode: &ZoneMode) -> ZoneRow {
         ZoneMode::Custom(e) => (3, e.color().unwrap_or(Rgb::WHITE)),
     };
     let (hue, sat) = hue_sat(color);
-    ZoneRow { name: name.into(), leds: leds as i32, mode, color: to_color(color), hue, sat }
+    let name = i18n::zone_label(lang, name).as_ref().into();
+    ZoneRow { name, leds: leds as i32, mode, color: to_color(color), hue, sat }
 }
 
 impl Models {
@@ -302,7 +325,7 @@ impl Models {
             let settings = s.config.devices.get(&d.id).cloned().unwrap_or_default();
             let model = &zones[i];
             for (j, z) in d.zones.iter().enumerate() {
-                let row = zone_row(&z.name, z.leds, settings.zone(&z.name));
+                let row = zone_row(&z.name, z.leds, settings.zone(&z.name), s.lang);
                 if model.row_data(j).as_ref() != Some(&row) {
                     if j < model.row_count() {
                         model.set_row_data(j, row);
@@ -334,12 +357,13 @@ impl Models {
 fn show_status(ui: &SettingsWindow, s: &State) {
     let running = tray::find_tray().is_some();
     let n = s.inventory.devices.len();
+    let l = s.lang;
     let text = if !running {
-        "Service arrêté".to_owned()
+        l.tr("Glint is not running", "Glint n'est pas lancé").to_owned()
     } else if n == 1 {
-        "1 appareil connecté".to_owned()
+        l.tr("1 device connected", "1 appareil connecté").to_owned()
     } else {
-        format!("{n} appareils connectés")
+        format!("{n} {}", l.tr("devices connected", "appareils connectés"))
     };
     ui.set_service_running(running);
     ui.set_status(SharedString::from(text));
@@ -391,9 +415,35 @@ fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<M
             let (h, sat) = hue_sat(color);
             ui.set_hue(h);
             ui.set_sat(sat);
-            ui.set_effect_label(effect_label(&s.config.effect).into());
+            ui.set_effect_label(effect_label(&s.config.effect, s.lang).into());
             commit(&mut s);
             draw_preview(&models.preview, &s);
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_autostart_toggled(move |on| {
+            if let Err(e) = sys::set_autostart(on) {
+                log!("autostart: {e}");
+            }
+            // Show what the registry now says, not what was asked.
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_autostart(sys::autostart_enabled());
+            }
+        });
+    }
+    {
+        let (ui_weak, state, models) = (ui.as_weak(), state.clone(), models.clone());
+        ui.on_language_chosen(move |i| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut s = state.borrow_mut();
+            s.config.language = Language::from_index(i.max(0) as usize);
+            s.lang = sys::lang(s.config.language);
+            commit(&mut s);
+            show_language(&ui, &s);
+            models.sync(&s);
+            show_status(&ui, &s);
         });
     }
 
@@ -428,7 +478,7 @@ fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<M
                         };
                         ZoneMode::Custom(Effect::Static { color })
                     }
-                    _ => return, // "effet personnalisé": keep what the file says
+                    _ => return, // "custom effect": keep what the file says
                 };
                 dev.set_zone(&zone.name, next);
             });
