@@ -4,7 +4,7 @@
 
 Writes:
   crates/glint/ui/glint.png   256x256, used by the settings window
-  assets/glint.ico            16..256 px, used by the Start-menu shortcut
+  assets/glint.ico            16..256 px, embedded in every Glint executable
 """
 
 import math

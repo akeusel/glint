@@ -9,8 +9,6 @@ pub struct Led {
 }
 
 impl Led {
-    pub const CENTER: Led = Led { x: 0.5, y: 0.5 };
-
     #[inline]
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }

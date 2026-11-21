@@ -13,6 +13,7 @@ glint-core = { path = "crates/glint-core" }
 glint-hid = { path = "crates/glint-hid" }
 glint-drivers = { path = "crates/glint-drivers" }
 glint-smbus = { path = "crates/glint-smbus" }
+glint-build = { path = "crates/glint-build" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 windows-sys = "0.59"

@@ -16,14 +16,20 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, GENERIC_READ, GENERIC_WRITE, HANDLE,
-    INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, GENERIC_READ, GENERIC_WRITE,
+    HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexExW, ReleaseMutex, WaitForSingleObject, MUTEX_MODIFY_STATE, SYNCHRONIZATION_SYNCHRONIZE,
+};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 use crate::policy::{self, Access};
@@ -181,13 +187,7 @@ impl I801 {
     /// `module` is the `SmbusI801` PawnIO module binary.
     pub fn open(module: &[u8]) -> Result<Self> {
         let pio = PawnIo::open(module)?;
-        let name = wide(SMBUS_MUTEX);
-        // SAFETY: NUL-terminated name; not initially owned.
-        let m = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
-        if m.is_null() {
-            return Err(last_error());
-        }
-        Ok(Self { pio, mutex: Handle(m) })
+        Ok(Self { pio, mutex: shared_mutex()? })
     }
 
     pub fn driver_version(&self) -> Result<u32> {
@@ -249,6 +249,41 @@ fn pack_block(data: &[u8]) -> [u64; 5] {
         cells[i / 8] |= u64::from(b) << ((i % 8) * 8);
     }
     cells
+}
+
+/// Opens (or creates) the SMBus mutex shared with other tools.
+///
+/// Created by a SYSTEM service with the default security, the mutex would be
+/// unusable by tools running as a mere administrator (HWiNFO...), which would
+/// then lose their SMBus coordination. So it gets an explicit DACL: full
+/// control for SYSTEM and administrators, wait/release for any signed-in
+/// user. Only the rights needed to wait and release are requested.
+fn shared_mutex() -> Result<Handle> {
+    const SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x100001;;;AU)";
+    let sddl = wide(SDDL);
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: valid SDDL; `sd` is freed with LocalFree below.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut())
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd,
+        bInheritHandle: 0,
+    };
+    let name = wide(SMBUS_MUTEX);
+    // SAFETY: valid attributes and name; not initially owned.
+    let m = unsafe { CreateMutexExW(&sa, name.as_ptr(), 0, SYNCHRONIZATION_SYNCHRONIZE | MUTEX_MODIFY_STATE) };
+    let err = last_error();
+    // SAFETY: allocated by ConvertStringSecurityDescriptor...; no longer used.
+    unsafe { LocalFree(sd) };
+    if m.is_null() {
+        return Err(err);
+    }
+    Ok(Handle(m))
 }
 
 /// Holds the system-wide SMBus mutex.

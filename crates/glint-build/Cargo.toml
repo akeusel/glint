@@ -1,0 +1,14 @@
+[package]
+name = "glint-build"
+description = "Build-time helper: embeds the icon, version information and application manifest into Glint's executables."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+embed-resource = "3"
+
+[lints]
+workspace = true

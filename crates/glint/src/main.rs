@@ -1,7 +1,8 @@
 //! Glint – ultra-light, private, native RGB lighting controller.
 //!
-//! No network code, no telemetry, no background services: one small exe,
-//! a tray icon, and a render thread that sleeps whenever the scene is static.
+//! No network code, no telemetry: one small exe, a tray icon, and a render
+//! thread that sleeps whenever the scene is static. (RAM lighting, optional,
+//! goes through the separate `glint-ramd` service.)
 //!
 //! Modes (same exe):
 //! * `glint`            tray + engine (always on, tiny)
@@ -38,6 +39,7 @@ use std::process::ExitCode;
 
 #[cfg(windows)]
 fn main() -> ExitCode {
+    sys::restrict_dll_search();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let log_file = config::Config::dir().join("glint.log");
     match args.split_first() {

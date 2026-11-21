@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+- RAM lighting for Corsair DDR5 kits (Dominator Titanium / Platinum, Vengeance RGB) through an optional, minimal Windows service (`glint-ramd`), isolated from the app.
+- Native `uninstall.exe`:
+  - a single confirmation dialog, with an option to delete your settings;
+  - removes the RAM service after a UAC prompt;
+  - cleans up the files Glint generated.
+- Embedded icon, version information and application manifest in every executable: crisp menus and dialogs on high-DPI screens.
+- `SECURITY.md`: how to report vulnerabilities, and the threat model.
+
+### Changed
+- Every value of the configuration is bounded:
+  - effect periods and scales;
+  - number of devices and zones;
+  - size of the file and of the messages from the settings window.
+
+### Fixed
+- The shared SMBus mutex, when the RAM service creates it, can now still be used by monitoring tools running as administrator.
+
+## [0.1.0]
+
+### Added
+- First version: tray app with a settings window, per-device and per-zone control.
+- Supported devices:
+  - Gigabyte RGB Fusion 2 (motherboard and ARGB headers);
+  - Logitech G502 HERO;
+  - SteelSeries Apex Pro TKL Gen 3.

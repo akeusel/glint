@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod app;
 pub mod color;
 pub mod device;
 pub mod effect;

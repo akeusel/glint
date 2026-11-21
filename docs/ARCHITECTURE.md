@@ -8,6 +8,8 @@ crates/
   glint           the app: tray + engine, settings window (Slint), config, IPC, CLI
   glint-smbus     Smbus trait, safety policy, PawnIO i801 backend, Corsair DDR5, SMBIOS  (privileged side only)
   glint-ramd      the RAM service: SCM glue, pipe server, diagnostics                  (the only admin process)
+  glint-uninstall uninstall.exe: task dialog, process shutdown, service removal, cleanup
+  glint-build     build-time only: icon, VERSIONINFO and manifest for every exe
 ```
 
 Dependencies only point down: `glint → glint-drivers → glint-hid → glint-core`.

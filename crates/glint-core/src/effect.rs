@@ -61,6 +61,21 @@ impl Effect {
         Self::Wave { period_ms: 4000, scale: 1.0 }
     }
 
+    /// Brings every parameter into a sane range (settings may be hand-edited).
+    pub fn sanitized(self) -> Self {
+        const PERIOD_MS: std::ops::RangeInclusive<u32> = 100..=600_000;
+        let period = |p: u32| p.clamp(*PERIOD_MS.start(), *PERIOD_MS.end());
+        match self {
+            Self::Breathing { color, period_ms } => Self::Breathing { color, period_ms: period(period_ms) },
+            Self::Spectrum { period_ms } => Self::Spectrum { period_ms: period(period_ms) },
+            Self::Wave { period_ms, scale } => Self::Wave {
+                period_ms: period(period_ms),
+                scale: if scale.is_finite() { scale.clamp(0.1, 16.0) } else { 1.0 },
+            },
+            e => e,
+        }
+    }
+
     /// Whether the output changes over time. Static effects are rendered once,
     /// then the engine sleeps until something changes.
     pub fn is_animated(&self) -> bool {
@@ -144,6 +159,16 @@ mod tests {
         let b = phase(1_000 + 4000 * 10_000_000_000, 4000);
         assert_eq!(a, b);
         assert_eq!(phase(5, 0), 0.0, "zero period must not divide by zero");
+    }
+
+    #[test]
+    fn sanitizes_parameters() {
+        assert_eq!(Effect::Spectrum { period_ms: 0 }.sanitized(), Effect::Spectrum { period_ms: 100 });
+        assert_eq!(
+            Effect::Wave { period_ms: u32::MAX, scale: f32::NAN }.sanitized(),
+            Effect::Wave { period_ms: 600_000, scale: 1.0 }
+        );
+        assert_eq!(Effect::wave().sanitized(), Effect::wave());
     }
 
     #[test]

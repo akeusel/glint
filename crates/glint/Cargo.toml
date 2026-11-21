@@ -27,6 +27,7 @@ slint = { version = "1.19", default-features = false, features = [
 ] }
 
 [build-dependencies]
+glint-build.workspace = true
 slint-build = "1.19"
 
 [target.'cfg(windows)'.dependencies.windows-sys]

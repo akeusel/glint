@@ -86,7 +86,18 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 The script builds Glint, closes the running instance, and installs it to
 `%LOCALAPPDATA%\Programs\Glint` (per-user, no admin rights). It creates the
 Start-menu shortcut and the "Installed apps" entry, and keeps your settings. Run
-it again to update. Uninstall from Windows Settings → Apps.
+it again to update.
+
+To uninstall, use Windows Settings → Apps → Glint, or run `uninstall.exe` from
+the install folder. One dialog confirms, with an option to delete your settings
+as well. The uninstaller then:
+
+- closes Glint, so the lighting goes back to the firmware;
+- removes the program, the shortcut, the autostart and "Installed apps"
+  entries, the RAM service (after a UAC prompt) and the files Glint generated.
+
+`uninstall.exe /quiet` does the same without any dialog, and `/purge` also
+removes the settings.
 
 ### RAM lighting (optional)
 

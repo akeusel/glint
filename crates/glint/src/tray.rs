@@ -278,7 +278,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // SAFETY: for WM_COPYDATA, lParam points to a COPYDATASTRUCT valid
             // for the duration of the call.
             let cds = unsafe { &*(lp as *const COPYDATASTRUCT) };
-            if cds.dwData != ipc::COPYDATA_SET_CONFIG || cds.lpData.is_null() {
+            // Any process of this user can send WM_COPYDATA: check the tag and
+            // the size before reading, then parse strictly (Config::parse).
+            if cds.dwData != ipc::COPYDATA_SET_CONFIG
+                || cds.lpData.is_null()
+                || cds.cbData as usize > Config::MAX_TEXT_LEN
+            {
                 return 0;
             }
             // SAFETY: the sender guarantees `cbData` readable bytes at `lpData`.

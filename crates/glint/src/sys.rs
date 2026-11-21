@@ -15,9 +15,17 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "Glint";
+use glint_core::app::{RUN_KEY, RUN_VALUE};
+use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+
 const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
+
+/// DLLs loaded at run time come from System32 only, never from the current
+/// or application folder (DLL planting).
+pub fn restrict_dll_search() {
+    // SAFETY: process-wide flag, set before any dynamic load.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(once(0)).collect()

@@ -23,6 +23,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Glint'
 $exe = Join-Path $dest 'glint.exe'
 $built = Join-Path $root 'target\release\glint.exe'
+$builtUninstaller = Join-Path $root 'target\release\uninstall.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Glint.lnk'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Glint'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -35,7 +36,7 @@ if (-not $NoBuild) {
     try { cargo build --release --locked; if ($LASTEXITCODE) { throw 'cargo build a échoué' } }
     finally { Pop-Location }
 }
-if (-not (Test-Path $built)) { throw "Exécutable introuvable : $built" }
+foreach ($f in $built, $builtUninstaller) { if (-not (Test-Path $f)) { throw "Exécutable introuvable : $f" } }
 
 Step 'Fermeture de Glint'
 if (Test-Path $exe) { & $exe quit | Out-Null }
@@ -46,9 +47,11 @@ Get-Process glint -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ex
 Step "Installation dans $dest"
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $built $exe -Force
-Copy-Item (Join-Path $root 'assets\glint.ico') $dest -Force
-Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $dest -Force
-Copy-Item (Join-Path $PSScriptRoot 'ram-service.ps1') $dest -Force
+Copy-Item $builtUninstaller (Join-Path $dest 'uninstall.exe') -Force
+# Leftovers of older versions (the icon now lives inside the exe).
+foreach ($old in 'glint.ico', 'uninstall.ps1', 'ram-service.ps1') {
+    Remove-Item (Join-Path $dest $old) -ErrorAction SilentlyContinue
+}
 $version = [regex]::Match((Get-Content -Raw (Join-Path $root 'Cargo.toml')), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 
 Step 'Raccourci du menu Démarrer'
@@ -57,7 +60,7 @@ $lnk = $shell.CreateShortcut($shortcut)
 $lnk.TargetPath = $exe
 $lnk.Arguments = 'settings'
 $lnk.WorkingDirectory = $dest
-$lnk.IconLocation = (Join-Path $dest 'glint.ico')
+$lnk.IconLocation = "$exe,0"
 $lnk.Description = 'Glint – contrôle RGB ultra-léger'
 $lnk.Save()
 
@@ -68,10 +71,10 @@ $props = @{
     DisplayName          = 'Glint'
     DisplayVersion       = $version
     Publisher            = 'Glint'
-    DisplayIcon          = (Join-Path $dest 'glint.ico')
+    DisplayIcon          = "$exe,0"
     InstallLocation      = $dest
-    UninstallString      = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dest\uninstall.ps1`""
-    QuietUninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dest\uninstall.ps1`" -Quiet"
+    UninstallString      = "`"$dest\uninstall.exe`""
+    QuietUninstallString = "`"$dest\uninstall.exe`" /quiet"
 }
 foreach ($k in $props.Keys) { Set-ItemProperty $uninstallKey $k $props[$k] }
 Set-ItemProperty $uninstallKey EstimatedSize $size -Type DWord

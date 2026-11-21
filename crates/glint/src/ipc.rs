@@ -13,14 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 
-/// Window class of the tray's hidden window, used to find it.
-pub const TRAY_CLASS: &str = "GlintTray";
+pub use glint_core::app::{OPEN_SETTINGS_MESSAGE, QUIT_MESSAGE, TRAY_CLASS};
+
 /// `COPYDATASTRUCT::dwData` tag for "apply this config".
 pub const COPYDATA_SET_CONFIG: usize = 0x474C_4E54; // "GLNT"
-/// Posted to the tray to show the settings window.
-pub const OPEN_SETTINGS_MESSAGE: &str = "Glint.OpenSettings";
-/// Posted to the tray to make it exit cleanly (used by the updater).
-pub const QUIT_MESSAGE: &str = "Glint.Quit";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
@@ -47,7 +43,11 @@ impl Inventory {
     }
 
     pub fn load() -> Self {
-        fs::read_to_string(Self::path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+        let path = Self::path();
+        if fs::metadata(&path).map_or(true, |m| m.len() > Config::MAX_TEXT_LEN as u64) {
+            return Self::default();
+        }
+        fs::read_to_string(path).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) -> io::Result<()> {

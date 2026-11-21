@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use glint_core::{DeviceScene, Effect, Rgb, Scene};
+use glint_core::{DeviceScene, Effect, Rgb, Scene, ZoneMode};
 use glint_drivers::DriverConfig;
 use serde::{Deserialize, Serialize};
 
@@ -59,12 +59,22 @@ const HEADER: &str = "\
 # [devices.\"VID:PID\".zones]    \"Nom de zone\" = \"global\" | \"off\" | { type = …, … }
 ";
 
+/// Bounds on what a config may contain (far above any real setup).
+const MAX_DEVICES: usize = 64;
+const MAX_ZONES: usize = 256;
+const MAX_NAME_LEN: usize = 128;
+
 impl Config {
     pub const MAX_FPS: u8 = 120;
+    /// Largest config accepted, from disk or from the settings window.
+    pub const MAX_TEXT_LEN: usize = 1 << 20;
 
     /// `%APPDATA%\Glint`.
     pub fn dir() -> PathBuf {
-        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Glint")
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(glint_core::app::DIR_NAME)
     }
 
     pub fn path() -> PathBuf {
@@ -74,6 +84,9 @@ impl Config {
     /// Loads the config; writes the defaults if the file does not exist yet.
     /// A broken file is reported and left untouched (defaults are used).
     pub fn load(path: &Path) -> Result<Self, String> {
+        if fs::metadata(path).is_ok_and(|m| m.len() > Self::MAX_TEXT_LEN as u64) {
+            return Err("configuration trop volumineuse".into());
+        }
         match fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -86,6 +99,9 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
+        if text.len() > Self::MAX_TEXT_LEN {
+            return Err(format!("configuration trop volumineuse ({} octets)", text.len()));
+        }
         toml::from_str::<Self>(text).map(Self::sanitized).map_err(|e| e.to_string())
     }
 
@@ -106,11 +122,30 @@ impl Config {
         fs::rename(&tmp, path)
     }
 
+    /// Brings a parsed config into range: the file is hand-editable and the
+    /// tray also accepts configs from the settings window.
     fn sanitized(mut self) -> Self {
         self.brightness = self.brightness.min(100);
         self.fps = self.fps.clamp(1, Self::MAX_FPS);
         for n in &mut self.gigabyte.argb_leds {
             *n = (*n).min(glint_drivers::fusion2::MAX_STRIP_LEDS);
+        }
+        self.effect = self.effect.sanitized();
+        let name_ok = |s: &String| !s.is_empty() && s.len() <= MAX_NAME_LEN;
+        self.devices.retain(|id, _| name_ok(id));
+        while self.devices.len() > MAX_DEVICES {
+            self.devices.pop_last();
+        }
+        for d in self.devices.values_mut() {
+            d.zones.retain(|name, _| name_ok(name));
+            while d.zones.len() > MAX_ZONES {
+                d.zones.pop_last();
+            }
+            for z in d.zones.values_mut() {
+                if let ZoneMode::Custom(e) = z {
+                    *e = e.clone().sanitized();
+                }
+            }
         }
         self
     }
@@ -139,7 +174,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glint_core::ZoneMode;
+
+    #[test]
+    fn bounds_untrusted_input() {
+        let mut text = String::from("[effect]\ntype = \"wave\"\nperiod_ms = 0\nscale = 1e30\n");
+        for i in 0..100 {
+            text.push_str(&format!("[devices.\"D{i}\".zones]\n\"z\" = {{ type = \"spectrum\", period_ms = 1 }}\n"));
+        }
+        let c = Config::parse(&text).unwrap();
+        assert_eq!(c.effect, Effect::Wave { period_ms: 100, scale: 16.0 });
+        assert_eq!(c.devices.len(), MAX_DEVICES);
+        assert_eq!(c.devices["D0"].zone("z"), &ZoneMode::Custom(Effect::Spectrum { period_ms: 100 }));
+        assert!(Config::parse(&" ".repeat(Config::MAX_TEXT_LEN + 1)).is_err());
+    }
 
     #[test]
     fn round_trips_through_toml() {
