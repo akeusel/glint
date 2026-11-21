@@ -161,7 +161,7 @@ glint-ramd - Glint RAM lighting service (administrator)
                 let rgb: Vec<u8> = c.repeat(usize::from(s.leds));
                 println!("  stick {i}: {:?}", ram.set_colors(i as u8, &rgb));
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_secs(2));
         }
         // LED order check: light only the top LED of each stick.
         for (i, s) in sticks.iter().enumerate() {

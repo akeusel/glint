@@ -13,6 +13,9 @@ use glint_smbus::{Error, Result, Smbus};
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(20);
 /// Consecutive failures before a stick is dropped until the next detection.
 const MAX_FAILURES: u32 = 3;
+/// Resends of a frame the controller did not acknowledge.
+const RETRIES: u32 = 2;
+const RETRY_DELAY: Duration = Duration::from_millis(5);
 /// Detection is cheap but not free: don't redo it more often than this.
 const DETECT_COOLDOWN: Duration = Duration::from_secs(5);
 
@@ -111,7 +114,17 @@ impl<B: Smbus> Ram<B> {
             std::thread::sleep(wait);
         }
         slot.next_write = Instant::now() + MIN_FRAME_INTERVAL;
-        match corsair::write_colors(bus, &slot.stick, rgb) {
+        // The controller NACKs a frame now and then while it is busy (seen on
+        // Dominator Titanium firmware 1.0.18): resend the whole frame shortly.
+        let mut res = corsair::write_colors(bus, &slot.stick, rgb);
+        for _ in 0..RETRIES {
+            if !matches!(res, Err(Error::Io(_) | Error::NotFound)) {
+                break;
+            }
+            std::thread::sleep(RETRY_DELAY);
+            res = corsair::write_colors(bus, &slot.stick, rgb);
+        }
+        match res {
             Ok(()) => {
                 slot.failures = 0;
                 Status::Ok
