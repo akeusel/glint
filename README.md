@@ -73,7 +73,8 @@ The command line is useful for diagnostics:
 ```
 glint devices          list detected devices and zones
 glint color #FF4000    set every device to one color
-glint identify         color ARGB headers in 10-LED blocks to count LEDs
+glint identify [n]     color ARGB headers in blocks of n LEDs (10) to count them;
+                       `glint identify 1` gives each LED its own color
 glint quit             close Glint cleanly
 ```
 

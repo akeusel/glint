@@ -5,7 +5,7 @@
 //! glint devices         list detected devices and their zones
 //! glint color #FF0000   set every device to one color and exit
 //! glint off             turn every LED off and exit
-//! glint identify        color ARGB headers in 10-LED blocks to count LEDs
+//! glint identify [n]    color ARGB headers in n-LED blocks (10) to count LEDs
 //! ```
 
 use std::process::ExitCode;
@@ -23,7 +23,8 @@ Usage:
   glint devices          list detected devices
   glint color <#RRGGBB>  set every device to one color
   glint off              turn every LED off
-  glint identify         help count the LEDs on ARGB headers (10-LED color blocks)
+  glint identify [n]     help count the LEDs on ARGB headers (color blocks of n
+                         LEDs, 10 by default; 1 shows each LED)
   glint settings         open the settings window
   glint quit             close Glint cleanly
   glint --version        print the version
@@ -37,7 +38,8 @@ Usage :
   glint devices          liste les appareils détectés
   glint color <#RRGGBB>  applique une couleur fixe à tous les appareils
   glint off              éteint toutes les LED
-  glint identify         aide à compter les LED des prises ARGB (blocs de 10 couleurs)
+  glint identify [n]     aide à compter les LED des prises ARGB (blocs de n LED,
+                         10 par défaut ; 1 montre chaque LED)
   glint settings         ouvre la fenêtre de réglages
   glint quit             ferme Glint proprement
   glint --version        affiche la version
@@ -57,7 +59,11 @@ pub fn run(cmd: &str, args: &[String]) -> ExitCode {
             )),
         },
         ("off", []) => paint(&config, &Effect::Off),
-        ("identify", []) => identify(&config, l),
+        ("identify", []) => identify(&config, l, 10),
+        ("identify", [n]) => match n.parse::<usize>() {
+            Ok(n @ 1..=50) => identify(&config, l, n),
+            _ => fail(l.tr("the block size must be 1 to 50", "la taille des blocs doit aller de 1 à 50")),
+        },
         ("quit", []) => quit(l),
         ("-V" | "--version" | "version", []) => {
             println!("glint {}", env!("CARGO_PKG_VERSION"));
@@ -146,21 +152,30 @@ const BLOCKS: &[(&str, &str, u32)] = &[
 ];
 
 /// Helps count the LEDs chained on each ARGB header: drives 256 LEDs per header
-/// in blocks of 10, each block in the next color of `BLOCKS`.
-fn identify(config: &Config, l: Lang) -> ExitCode {
+/// in blocks of `block` LEDs, each block in the next color of `BLOCKS`.
+fn identify(config: &Config, l: Lang, block: usize) -> ExitCode {
     let mut cfg = driver_config(config);
     cfg.fusion2_strip_leds = [256, 256];
     println!(
         "{}",
         l.tr(
-            "Each ARGB header is lit in blocks of 10 LEDs, in this order:",
-            "Chaque prise ARGB est colorée par blocs de 10 LED, dans cet ordre :"
+            format!("Each ARGB header is lit in blocks of {block} LEDs, in this order:"),
+            format!("Chaque prise ARGB est colorée par blocs de {block} LED, dans cet ordre :")
         )
     );
     for (i, &(en, fr, _)) in BLOCKS.iter().enumerate() {
-        println!("  LED {:>3}–{:<3} {}", i * 10 + 1, i * 10 + 10, l.tr(en, fr));
+        let (first, last) = (i * block + 1, (i + 1) * block);
+        let range = if block == 1 { format!("{first:>3}") } else { format!("{first:>3}–{last:<3}") };
+        println!("  LED {range} {}", l.tr(en, fr));
     }
-    println!("  {}\n", l.tr("(then the cycle starts again at LED 81)", "(puis le cycle recommence à la LED 81)"));
+    let next = BLOCKS.len() * block + 1;
+    println!(
+        "  {}\n",
+        l.tr(
+            format!("(then the cycle starts again at LED {next})"),
+            format!("(puis le cycle recommence à la LED {next})")
+        )
+    );
     let code = paint_with(
         &cfg,
         |key| key.vid == glint_drivers::fusion2::VID,
@@ -170,7 +185,7 @@ fn identify(config: &Config, l: Lang) -> ExitCode {
                 let is_strip = zone.name.starts_with("ARGB");
                 frame.extend((0..zone.len()).map(|i| {
                     if is_strip {
-                        Rgb::from_u32(BLOCKS[(i / 10) % BLOCKS.len()].2)
+                        Rgb::from_u32(BLOCKS[(i / block) % BLOCKS.len()].2)
                     } else {
                         Rgb::BLACK
                     }

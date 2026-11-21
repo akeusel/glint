@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 - English and French. Glint follows the Windows display language, or the language picked in the settings window or the tray menu. The window switches live; the menu, command line and uninstaller follow.
+- `glint identify [n]`: blocks of any size; `glint identify 1` shows each LED's position, to count LEDs exactly.
 - A **General** page in the settings window, with "Start with Windows" and the language.
 - RAM lighting for Corsair DDR5 kits (Dominator Titanium / Platinum, Vengeance RGB) through an optional, minimal Windows service (`glint-ramd`), isolated from the app.
 - Native `uninstall.exe`:
