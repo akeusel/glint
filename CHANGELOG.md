@@ -28,6 +28,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   - size of the file and of the messages from the settings window.
 
 ### Fixed
+- The settings window no longer overwrites the running app's settings with defaults when it finds no `config.toml` (for example when the app was started from a sandboxed process with its own copy of `%APPDATA%`).
 - Logitech G502 HERO: only the logo is shown. The firmware also lists a "primary" zone that has no LED on this mouse.
 - The shared SMBus mutex, when the RAM service creates it, can now still be used by monitoring tools running as administrator.
 

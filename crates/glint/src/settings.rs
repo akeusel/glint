@@ -179,10 +179,15 @@ pub fn run() -> ExitCode {
         }
     };
 
+    // A file that does not exist yet is created with the defaults: those must
+    // never replace what the tray is running with.
+    let existed = Config::path().exists();
     let (config, config_error) = match Config::load(&Config::path()) {
         Ok(c) => {
             // Hand edits made while the window was closed take effect now.
-            send_to_tray(&c);
+            if existed {
+                send_to_tray(&c);
+            }
             (c, None)
         }
         Err(e) => (Config::default(), Some(e)),
