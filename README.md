@@ -94,7 +94,8 @@ That's all: no administrator rights, nothing else to install. Glint goes to
 `%LOCALAPPDATA%\Programs\Glint`, appears in the Start menu and in
 Settings → Apps (publisher "Glint"), and starts in the notification area.
 
-Or from PowerShell, in one line:
+The repository is private for now: sign in to GitHub before downloading.
+Once it is public, PowerShell can also do it in one line:
 
 ```powershell
 irm https://github.com/akeusel/glint/releases/latest/download/Glint-Setup.exe -OutFile "$env:TEMP\Glint-Setup.exe"; & "$env:TEMP\Glint-Setup.exe"
