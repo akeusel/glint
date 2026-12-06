@@ -1,0 +1,51 @@
+name: Release
+
+# Push a tag such as v1.0.0: this builds Glint-Setup.exe on a clean Windows
+# runner and publishes it, with its SHA-256, as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build Glint-Setup.exe
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+      - name: End-to-end install, update, uninstall
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist\Glint-Setup-*.exe).FullName
+          $version = $exe -replace '.*Glint-Setup-(.*)\.exe$', '$1'
+          & .github\scripts\e2e.ps1 -Exe $exe -Version $version
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          if (-not (Test-Path "dist\Glint-Setup-$version.exe")) { throw "Tag ${{ github.ref_name }} does not match Cargo.toml's version" }
+          # A stable name, so that .../releases/latest/download/Glint-Setup.exe always works.
+          Copy-Item "dist\Glint-Setup-$version.exe" dist\Glint-Setup.exe
+          $hash = (Get-FileHash dist\Glint-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content dist\Glint-Setup.exe.sha256 "$hash  Glint-Setup.exe" -Encoding ascii
+      - name: Release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $text = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($text, "(?ms)^## \[?$([regex]::Escape($version))\]?.*?$(.*?)(?=^## |\z)")
+          Set-Content dist\notes.md $m.Groups[1].Value.Trim() -Encoding utf8
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Glint ${{ github.ref_name }}
+          body_path: dist/notes.md
+          files: |
+            dist/Glint-Setup.exe
+            dist/Glint-Setup.exe.sha256

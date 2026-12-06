@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
+  installer:
+    runs-on: windows-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Glint-Setup.exe
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+      - name: Screenshots (English, then French)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist\Glint-Setup-*.exe).FullName
+          & .github\scripts\screenshot.ps1 -Exe $exe -Out dist\setup-en.png
+          New-Item -ItemType Directory -Force "$env:APPDATA\Glint" | Out-Null
+          Set-Content "$env:APPDATA\Glint\config.toml" 'language = "fr"'
+          & .github\scripts\screenshot.ps1 -Exe $exe -Out dist\setup-fr.png
+      - name: End-to-end install, update, uninstall
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem dist\Glint-Setup-*.exe).FullName
+          $version = $exe -replace '.*Glint-Setup-(.*)\.exe$', '$1'
+          & .github\scripts\e2e.ps1 -Exe $exe -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glint-Setup
+          path: |
+            dist/Glint-Setup-*.exe
+            dist/*.sha256
+            dist/*.png

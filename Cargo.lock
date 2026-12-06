@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "glint"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-build",
  "glint-core",
@@ -1450,21 +1450,21 @@ dependencies = [
 
 [[package]]
 name = "glint-build"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embed-resource",
 ]
 
 [[package]]
 name = "glint-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "glint-drivers"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-core",
  "glint-hid",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "glint-hid"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-core",
  "windows-sys 0.59.0",
@@ -1481,7 +1481,7 @@ dependencies = [
 
 [[package]]
 name = "glint-ramd"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-build",
  "glint-core",
@@ -1490,8 +1490,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "glint-setup"
+version = "1.0.0"
+dependencies = [
+ "glint-build",
+ "glint-core",
+ "glint-smbus",
+ "glint-win",
+ "miniz_oxide 0.8.9",
+ "slint",
+ "slint-build",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "glint-smbus"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-core",
  "windows-sys 0.59.0",
@@ -1499,9 +1513,18 @@ dependencies = [
 
 [[package]]
 name = "glint-uninstall"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glint-build",
+ "glint-core",
+ "glint-win",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "glint-win"
+version = "1.0.0"
+dependencies = [
  "glint-core",
  "windows-sys 0.59.0",
 ]

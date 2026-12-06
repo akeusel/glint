@@ -55,13 +55,14 @@ BEGIN
   BEGIN
     BLOCK "040C04B0"
     BEGIN
+      VALUE "CompanyName", "Glint"
       VALUE "ProductName", "Glint"
       VALUE "FileDescription", "{desc}"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
       VALUE "OriginalFilename", "{file}"
       VALUE "InternalName", "{file}"
-      VALUE "LegalCopyright", "Glint contributors - GPL-3.0-or-later"
+      VALUE "LegalCopyright", "© Glint. GPL-3.0-or-later."
     END
   END
   BLOCK "VarFileInfo"

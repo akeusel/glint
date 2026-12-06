@@ -3,9 +3,11 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+authors = ["Glint"]
+repository = "https://github.com/akeusel/glint"
 rust-version = "1.95"
 
 [workspace.dependencies]
@@ -14,6 +16,7 @@ glint-hid = { path = "crates/glint-hid" }
 glint-drivers = { path = "crates/glint-drivers" }
 glint-smbus = { path = "crates/glint-smbus" }
 glint-build = { path = "crates/glint-build" }
+glint-win = { path = "crates/glint-win" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 windows-sys = "0.59"

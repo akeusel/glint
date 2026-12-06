@@ -1,0 +1,63 @@
+# French translation of Glint's installer window (ui/setup.slint).
+# Bundled into Glint-Setup.exe at build time; no file is read at run time.
+msgid ""
+msgstr ""
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Install Glint"
+msgstr "Installer Glint"
+
+msgid "Update Glint"
+msgstr "Mettre à jour Glint"
+
+msgid "Start with Windows"
+msgstr "Ouvrir au démarrage de Windows"
+
+msgid "Glint waits quietly in the notification area."
+msgstr "Glint attend discrètement dans la zone de notification."
+
+msgid "RAM lighting"
+msgstr "Éclairage de la RAM"
+
+msgid "Corsair DDR5 memory. Windows will ask for permission."
+msgstr "Mémoire Corsair DDR5. Windows demandera une autorisation."
+
+msgid "Waiting for the PawnIO driver…"
+msgstr "En attente du pilote PawnIO…"
+
+msgid "Corsair DDR5 memory. Needs the PawnIO driver."
+msgstr "Mémoire Corsair DDR5. Nécessite le pilote PawnIO."
+
+msgid "Get PawnIO"
+msgstr "Obtenir PawnIO"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "Reinstall"
+msgstr "Réinstaller"
+
+msgid "Install"
+msgstr "Installer"
+
+msgid "For your account only. Your settings are kept."
+msgstr "Pour votre compte uniquement. Vos réglages sont conservés."
+
+msgid "Uninstall Glint…"
+msgstr "Désinstaller Glint…"
+
+msgid "Updating Glint…"
+msgstr "Mise à jour de Glint…"
+
+msgid "Installing Glint…"
+msgstr "Installation de Glint…"
+
+msgid "Open Glint"
+msgstr "Ouvrir Glint"
+
+msgid "Close"
+msgstr "Fermer"

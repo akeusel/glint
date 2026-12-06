@@ -8,6 +8,8 @@ crates/
   glint           the app: tray + engine, settings window (Slint), config, IPC, CLI
   glint-smbus     Smbus trait, safety policy, PawnIO i801 backend, Corsair DDR5, SMBIOS  (privileged side only)
   glint-ramd      the RAM service: SCM glue, pipe server, diagnostics                  (the only admin process)
+  glint-win       Win32 plumbing shared by the installer and uninstaller (folders, processes, registry, UAC)
+  glint-setup     Glint-Setup.exe: Slint window, payload (compressed exes), shortcut, registration, RAM service setup
   glint-uninstall uninstall.exe: task dialog, process shutdown, service removal, cleanup
   glint-build     build-time only: icon, VERSIONINFO and manifest for every exe
 ```
@@ -148,3 +150,31 @@ To add a language: add a `Lang` variant and a `.po` catalog, and give
    `select(&[HidInfo])` and a type implementing `Device`.
 2. Add one `DriverEntry` to `DRIVERS` in `crates/glint-drivers/src/lib.rs`.
 3. Add packet tests with `MockHid` and a protocol note in `docs/protocols/`.
+
+## Installer (`glint-setup`)
+
+`Glint-Setup.exe` is one self-contained file. `build.rs` compresses the
+release builds of `glint.exe`, `uninstall.exe`, `glint-ramd.exe` and the
+pinned PawnIO module into it (`GLINT_PAYLOAD_DIR`, set by
+`scripts/build-release.ps1`; without it the installer builds empty and says
+so when run).
+
+- The window runs unprivileged and installs per user:
+  `%LOCALAPPDATA%\Programs\Glint`, the Start-menu shortcut (`IShellLinkW`),
+  the `HKCU` "Installed apps" entry (publisher "Glint", `uninstall.exe`) and,
+  if chosen, the autostart value Glint itself uses.
+- An existing install is updated in place: Glint is asked to quit (lighting
+  goes back to the firmware), the exes are replaced, Glint restarts. Settings
+  in `%APPDATA%\Glint` are never touched.
+- RAM lighting: the installer relaunches itself elevated with
+  `--install-ram-service`, a mode with no window and no input other than its
+  own payload. It checks the module's SHA-256, writes to
+  `C:\Program Files\Glint` and creates or reconfigures the service with the
+  same hardening as before (quoted path, restart on failure, two privileges,
+  own service SID). Exit codes tell the window what went wrong.
+- PawnIO itself is not bundled: "Get PawnIO" runs winget in a visible
+  console, and the window enables the option once the driver appears. The
+  installer has no network code.
+- `--dry-run` shows the window and walks through the steps without changing
+  anything (CI screenshots it on every push).
+

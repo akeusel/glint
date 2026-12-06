@@ -27,14 +27,14 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
 
-    win::restrict_dll_search();
+    glint_win::restrict_dll_search();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a.eq_ignore_ascii_case(flag));
     let opts = Options { quiet: has("/quiet") || has("--quiet"), purge: has("/purge") || has("--purge") };
 
     if has(win::REMOVE_SERVICE_FLAG) {
         // Elevated helper: only removes the RAM service, takes no path.
-        return if win::remove_ram_service() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return if glint_win::remove_ram_service() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     if !has(STAGE2_FLAG) {
         if let Some(code) = relaunch_from_temp(&args) {
@@ -73,9 +73,9 @@ fn relaunch_from_temp(args: &[String]) -> Option<std::process::ExitCode> {
 fn run(opts: Options) -> std::process::ExitCode {
     use std::process::ExitCode;
 
-    let paths = win::Paths::resolve();
-    let l = win::lang(paths.data.as_deref());
-    let service = win::ram_service_installed();
+    let paths = glint_win::Paths::resolve();
+    let l = glint_win::lang(paths.data.as_deref());
+    let service = glint_win::ram_service_installed();
     let mut purge = opts.purge;
     if !opts.quiet {
         match win::confirm(l, service, purge) {
@@ -88,19 +88,19 @@ fn run(opts: Options) -> std::process::ExitCode {
     }
 
     let mut problems = Vec::new();
-    win::stop_glint(paths.install.as_deref());
-    if service && !win::run_elevated(win::REMOVE_SERVICE_FLAG) {
+    glint_win::stop_glint(paths.install.as_deref());
+    if service && glint_win::run_elevated(win::REMOVE_SERVICE_FLAG) != glint_win::Elevated::Exited(0) {
         problems.push(l.tr(
             "The RAM service was not removed (administrator rights were declined).",
             "Le service RAM n'a pas été retiré (droits administrateur refusés).",
         ));
     }
-    win::remove_registration(paths.programs.as_deref());
+    glint_win::remove_registration(paths.programs.as_deref());
     if let Some(data) = &paths.data {
         remove_user_files(data, purge);
     }
     if let Some(dir) = &paths.install {
-        if !remove_dir_patiently(dir) {
+        if !glint_win::remove_dir_patiently(dir) {
             problems.push(l.tr(
                 "The program folder could not be removed completely.",
                 "Le dossier du programme n'a pas pu être entièrement supprimé.",
@@ -128,17 +128,4 @@ fn remove_user_files(dir: &std::path::Path, purge: bool) {
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir(dir); // only if now empty
-}
-
-/// The exes that just exited may hold their files for a moment.
-#[cfg(windows)]
-fn remove_dir_patiently(dir: &std::path::Path) -> bool {
-    for _ in 0..20 {
-        match std::fs::remove_dir_all(dir) {
-            Ok(()) => return true,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
-        }
-    }
-    false
 }

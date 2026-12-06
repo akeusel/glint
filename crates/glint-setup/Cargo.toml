@@ -1,0 +1,47 @@
+[package]
+name = "glint-setup"
+description = "Glint-Setup.exe: installs or updates Glint from one self-contained file."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "glint-setup"
+path = "src/main.rs"
+
+[dependencies]
+glint-core.workspace = true
+glint-win.workspace = true
+glint-smbus.workspace = true
+miniz_oxide = "0.8"
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+] }
+
+[build-dependencies]
+glint-build.workspace = true
+miniz_oxide = "0.8"
+slint-build = "1.19"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[lints]
+workspace = true

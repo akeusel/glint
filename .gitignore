@@ -1,3 +1,4 @@
 /target
+/dist
 *.log
 /third_party/pawnio/SmbusI801.bin

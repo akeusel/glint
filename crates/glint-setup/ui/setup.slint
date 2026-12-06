@@ -1,0 +1,412 @@
+// Glint – installer window.
+//
+// Four quiet screens: welcome (two options and one button), progress, done,
+// and a problem. Same palette and controls as the settings window. Pure view:
+// Rust drives the steps and sets the texts it composes itself.
+//
+// Texts are English, wrapped in @tr(); French lives in translations/fr.
+
+global Theme {
+    out property <color> window: #1f1f1f;
+    out property <color> card: #2b2b2b;
+    out property <color> hairline: #ffffff12;
+    out property <color> hover: #ffffff0d;
+    out property <color> control: #ffffff14;
+    out property <color> control-on: #ffffff33;
+    out property <color> text: #f5f5f7;
+    out property <color> text-2: #f5f5f799;
+    out property <color> text-3: #f5f5f759;
+    out property <color> accent: #0a84ff;
+    out property <color> accent-pressed: #0070e0;
+    out property <color> green: #30d158;
+    out property <color> orange: #ff9f0a;
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 44px;
+    height: 26px;
+    border-radius: self.height / 2;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.on ? Theme.green : Theme.control-on;
+    animate background { duration: 180ms; }
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        y: 2px;
+        x: root.on ? root.width - self.width - 2px : 2px;
+        border-radius: self.width / 2;
+        background: white;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000059;
+        animate x { duration: 180ms; easing: ease-out; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 38px;
+    border-radius: 10px;
+    background: touch.pressed ? Theme.accent-pressed : Theme.accent;
+    opacity: touch.has-hover && !touch.pressed ? 0.92 : 1;
+    animate background, opacity { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: white;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 38px;
+    border-radius: 10px;
+    background: touch.pressed ? Theme.control-on : touch.has-hover ? #ffffff1f : Theme.control;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component LinkButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: label.preferred-width;
+    height: label.preferred-height;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        color: touch.has-hover ? Theme.text : Theme.text-2;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 26px;
+    width: label.preferred-width + 24px;
+    border-radius: 7px;
+    background: touch.pressed ? Theme.control-on : touch.has-hover ? #ffffff26 : Theme.control;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A setting with a title and an explanation; the control goes last.
+component OptionRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    padding: 14px;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 3px;
+        Text {
+            text: root.title;
+            font-size: 13px;
+            color: Theme.text;
+        }
+        Text {
+            text: root.detail;
+            font-size: 11px;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+/// The app icon, title and one line under it.
+component Hero inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 6px;
+    alignment: start;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 96px;
+            height: 96px;
+            Image {
+                source: @image-url("../../glint/ui/glint.png");
+                width: parent.width;
+                height: parent.height;
+                image-rendering: smooth;
+            }
+            @children
+        }
+    }
+    Rectangle { height: 10px; }
+    Text {
+        text: root.title;
+        font-size: 24px;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.subtitle;
+        font-size: 13px;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+/// Round status mark drawn over the icon's corner (placed by the caller).
+component Mark inherits Rectangle {
+    in property <color> tint;
+    in property <bool> check;
+    width: 30px;
+    height: 30px;
+    border-radius: self.width / 2;
+    background: root.tint;
+    border-width: 3px;
+    border-color: Theme.window;
+    if root.check: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        stroke: white;
+        stroke-width: 2.4px;
+        viewbox-width: 14;
+        viewbox-height: 14;
+        commands: "M 2.5 7.5 L 5.8 10.5 L 11.5 3.8";
+    }
+    if !root.check: Text {
+        text: "!";
+        font-size: 16px;
+        font-weight: 700;
+        color: white;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SetupWindow inherits Window {
+    // 0 = welcome, 1 = working, 2 = done, 3 = problem.
+    in property <int> screen: 0;
+    in property <string> subtitle;
+    in property <string> version-line;
+    in property <bool> update: false;
+    in property <bool> installed: false;
+    in-out property <bool> autostart: true;
+    in-out property <bool> ram: false;
+    in property <bool> pawnio: false;
+    in property <bool> pawnio-pending: false;
+    in property <float> progress: 0;
+    in property <string> step;
+    in property <string> outcome-title;
+    in property <string> outcome-detail;
+
+    callback install();
+    callback install-pawnio();
+    callback uninstall();
+    callback open-glint();
+    callback dismiss();
+
+    title: "Glint";
+    icon: @image-url("../../glint/ui/glint.png");
+    width: 440px;
+    height: 560px;
+    background: Theme.window;
+    default-font-size: 13px;
+
+    // ── Welcome ──────────────────────────────────────────────────────────
+    if root.screen == 0: VerticalLayout {
+        padding: 32px;
+        padding-top: 44px;
+        spacing: 0;
+        Hero {
+            title: root.update ? @tr("Update Glint") : @tr("Install Glint");
+            subtitle: root.subtitle;
+        }
+        Rectangle { height: 6px; }
+        Text {
+            text: root.version-line;
+            font-size: 11px;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+        }
+        Rectangle { vertical-stretch: 1; min-height: 24px; }
+
+        Rectangle {
+            background: Theme.card;
+            border-radius: 12px;
+            VerticalLayout {
+                OptionRow {
+                    title: @tr("Start with Windows");
+                    detail: @tr("Glint waits quietly in the notification area.");
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            on: root.autostart;
+                            toggled(on) => { root.autostart = on; }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    Rectangle { height: 1px; background: Theme.hairline; }
+                }
+                OptionRow {
+                    title: @tr("RAM lighting");
+                    detail: root.pawnio
+                        ? @tr("Corsair DDR5 memory. Windows will ask for permission.")
+                        : root.pawnio-pending
+                            ? @tr("Waiting for the PawnIO driver…")
+                            : @tr("Corsair DDR5 memory. Needs the PawnIO driver.");
+                    VerticalLayout {
+                        alignment: center;
+                        if root.pawnio: Toggle {
+                            on: root.ram;
+                            toggled(on) => { root.ram = on; }
+                        }
+                        if !root.pawnio: PillButton {
+                            text: @tr("Get PawnIO");
+                            clicked => { root.install-pawnio(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 20px; }
+        PrimaryButton {
+            text: root.update ? @tr("Update") : root.installed ? @tr("Reinstall") : @tr("Install");
+            clicked => { root.install(); }
+        }
+        Rectangle { height: 14px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: @tr("For your account only. Your settings are kept.");
+                font-size: 11px;
+                color: Theme.text-3;
+            }
+        }
+        if root.installed: HorizontalLayout {
+            alignment: center;
+            padding-top: 8px;
+            LinkButton {
+                text: @tr("Uninstall Glint…");
+                clicked => { root.uninstall(); }
+            }
+        }
+    }
+
+    // ── Working ──────────────────────────────────────────────────────────
+    if root.screen == 1: VerticalLayout {
+        padding: 32px;
+        padding-top: 44px;
+        Hero {
+            title: root.update ? @tr("Updating Glint…") : @tr("Installing Glint…");
+            subtitle: root.step;
+        }
+        Rectangle { vertical-stretch: 1; }
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.control;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.progress, 0, 1);
+                height: parent.height;
+                border-radius: 3px;
+                background: Theme.accent;
+                animate width { duration: 300ms; easing: ease-out; }
+            }
+        }
+        Rectangle { height: 90px; }
+    }
+
+    // ── Done ─────────────────────────────────────────────────────────────
+    if root.screen == 2: VerticalLayout {
+        padding: 32px;
+        padding-top: 44px;
+        Hero {
+            title: root.outcome-title;
+            subtitle: root.outcome-detail;
+            Mark { x: 70px; y: 70px; tint: Theme.green; check: true; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        PrimaryButton {
+            text: @tr("Open Glint");
+            clicked => { root.open-glint(); }
+        }
+        Rectangle { height: 10px; }
+        SecondaryButton {
+            text: @tr("Close");
+            clicked => { root.dismiss(); }
+        }
+    }
+
+    // ── Problem ──────────────────────────────────────────────────────────
+    if root.screen == 3: VerticalLayout {
+        padding: 32px;
+        padding-top: 44px;
+        Hero {
+            title: root.outcome-title;
+            subtitle: root.outcome-detail;
+            Mark { x: 70px; y: 70px; tint: Theme.orange; check: false; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        SecondaryButton {
+            text: @tr("Close");
+            clicked => { root.dismiss(); }
+        }
+    }
+}
