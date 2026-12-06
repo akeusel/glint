@@ -8,7 +8,7 @@ Glint is a native, ultra-light RGB lighting controller for Windows, written in
 Rust (replaces SignalRGB). It is finished and released: version in
 `Cargo.toml`, history in `CHANGELOG.md`, users install it with
 `Glint-Setup.exe` from GitHub Releases. Repository:
-https://github.com/akeusel/glint (branch `main`).
+https://github.com/akeusel/glint (public, branch `main`).
 
 - `README.md`: features, supported hardware, install, usage, build.
 - `docs/ARCHITECTURE.md`: crates, processes, IPC, RAM privilege separation, installer.
@@ -61,6 +61,16 @@ https://github.com/akeusel/glint (branch `main`).
 - Do not start Glint from inside the Claude desktop app: its MSIX sandbox
   redirects `%APPDATA%`, so Glint would read and write a private copy of the
   settings. Let the user launch it.
-- The installer is not code-signed (no certificate yet): SmartScreen warns,
-  Smart App Control blocks it. Signing (Azure Artifact Signing or SignPath for
-  OSS) is the open follow-up.
+- The installer is not code-signed yet: SmartScreen warns, Smart App Control
+  blocks it. The repository is public (since 2026-12-06) so that the SignPath
+  Foundation can sign it for free; `CODE_SIGNING.md` is the policy page they
+  require. The user does not want to pay or to turn Smart App Control off.
+- **Once SignPath accepts the project**, wire it into `release.yml` (needs the
+  organization id as a repository variable and the API token as a secret, set
+  by the user): Smart App Control checks every exe it starts, so sign twice per
+  release: first `glint.exe`, `uninstall.exe` and `glint-ramd.exe`
+  (`cargo build -p glint -p glint-uninstall -p glint-ramd`, upload, submit to
+  SignPath with `signpath/github-action-submit-signing-request`, wait), then
+  build the installer from the signed files (`GLINT_PAYLOAD_DIR`), run the
+  end-to-end test, and sign `Glint-Setup.exe` itself. Each request is approved
+  by the user in SignPath.

@@ -94,8 +94,7 @@ That's all: no administrator rights, nothing else to install. Glint goes to
 `%LOCALAPPDATA%\Programs\Glint`, appears in the Start menu and in
 Settings → Apps (publisher "Glint"), and starts in the notification area.
 
-The repository is private for now: sign in to GitHub before downloading.
-Once it is public, PowerShell can also do it in one line:
+Or from PowerShell, in one line:
 
 ```powershell
 irm https://github.com/akeusel/glint/releases/latest/download/Glint-Setup.exe -OutFile "$env:TEMP\Glint-Setup.exe"; & "$env:TEMP\Glint-Setup.exe"
@@ -177,9 +176,9 @@ standard library.
 
 ## Known limitations
 
-- **No code signature yet.** Signing needs a certificate tied to a verified
-  identity (for example Azure Artifact Signing, or SignPath's free program
-  for open-source projects). Until then SmartScreen warns once, and **Smart
+- **No code signature yet.** Free signing through the SignPath Foundation
+  (open-source program) is being requested; see
+  [CODE_SIGNING.md](CODE_SIGNING.md). Until then SmartScreen warns once, and **Smart
   App Control** (Windows 11, when it is on) blocks the installer and local
   builds. Smart App Control can only be turned off in Windows Security → App
   & browser control, and not turned back on without reinstalling Windows.
