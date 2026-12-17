@@ -31,6 +31,9 @@ try {
     $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) { throw "Glint-Setup.exe does not match its published SHA-256: not running it." }
 
+    # Same approach as other unsigned tools (e.g. rvt-mcp's install.ps1): no
+    # "downloaded from the Internet" mark on the verified file.
+    Unblock-File $exe
     Write-Host 'Opening the installer.' -ForegroundColor Cyan
     # WaitForExit, not -Wait: -Wait would also wait for the Glint it starts.
     (Start-Process $exe -PassThru).WaitForExit()
