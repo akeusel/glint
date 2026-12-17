@@ -49,7 +49,7 @@ jobs:
           Copy-Item "dist\Glint-Setup-$('${{ github.ref_name }}'.TrimStart('v')).exe" dist\Glint-Setup.exe
           $hash = (Get-FileHash dist\Glint-Setup.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content dist\Glint-Setup.exe.sha256 "$hash  Glint-Setup.exe" -Encoding ascii
-      - uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           name: Glint ${{ github.ref_name }}
           body_path: dist/notes.md
