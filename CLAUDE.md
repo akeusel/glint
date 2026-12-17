@@ -42,6 +42,14 @@ https://github.com/akeusel/glint (public, branch `main`).
 - Commits: identity `akeusel <287020267+akeusel@users.noreply.github.com>`,
   English messages, trailer `Co-Authored-By: Claude …` when an assistant wrote it.
 
+## Installing it for the user
+
+Run, in the user's own terminal (not inside the Claude app's sandbox, which
+redirects `%APPDATA%`): `irm https://raw.githubusercontent.com/akeusel/glint/main/scripts/get.ps1 | iex`.
+It downloads the latest release, checks its SHA-256 and opens the installer
+window; the user clicks Install. Remind them to restore their backed-up
+`%APPDATA%\Glint\config.toml` on a new PC.
+
 ## Releasing
 
 1. Bump `version` in the root `Cargo.toml`; add `## [x.y.z] - date` to `CHANGELOG.md`.
@@ -53,18 +61,21 @@ https://github.com/akeusel/glint (public, branch `main`).
 
 ## Environment quirks (the maintainer's PC)
 
-- **Smart App Control is on**: Windows blocks freshly compiled unsigned
-  binaries, including cargo's build scripts, proc-macros and `rustfmt`. Local
-  builds fail with "os error 4551". Build and check through GitHub Actions
-  (push a branch; the CI's `installer` job uploads `Glint-Setup` with
-  screenshots of the window as an artifact).
+- If Smart App Control is on, Windows blocks freshly compiled unsigned
+  binaries (cargo build scripts, proc-macros, `rustfmt`): local builds fail
+  with "os error 4551". Then build and check through GitHub Actions (push a
+  branch; the CI's `installer` job uploads `Glint-Setup` with screenshots of
+  the window as an artifact).
 - Do not start Glint from inside the Claude desktop app: its MSIX sandbox
   redirects `%APPDATA%`, so Glint would read and write a private copy of the
   settings. Let the user launch it.
-- The installer is not code-signed yet: SmartScreen warns, Smart App Control
-  blocks it. The repository is public (since 2026-12-06) so that the SignPath
-  Foundation can sign it for free; `CODE_SIGNING.md` is the policy page they
-  require. The user does not want to pay or to turn Smart App Control off.
+- The installer is not code-signed yet: SmartScreen warns once ("Run
+  anyway"); with Smart App Control on, Windows refuses it outright (seen on
+  2026-12-06). The user has since turned Smart App Control off, so the
+  installer and local builds run again on their PC.
+- The repository is public (since 2026-12-06) so that the SignPath Foundation
+  can sign it for free; `CODE_SIGNING.md` is the policy page they require. The
+  user does not want to pay for signing.
 - **Once SignPath accepts the project**, wire it into `release.yml` (needs the
   organization id as a repository variable and the API token as a secret, set
   by the user): Smart App Control checks every exe it starts, so sign twice per

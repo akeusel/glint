@@ -94,10 +94,11 @@ That's all: no administrator rights, nothing else to install. Glint goes to
 `%LOCALAPPDATA%\Programs\Glint`, appears in the Start menu and in
 Settings → Apps (publisher "Glint"), and starts in the notification area.
 
-Or from PowerShell, in one line:
+Or from PowerShell, in one line (downloads the latest installer, checks its
+SHA-256, opens it):
 
 ```powershell
-irm https://github.com/akeusel/glint/releases/latest/download/Glint-Setup.exe -OutFile "$env:TEMP\Glint-Setup.exe"; & "$env:TEMP\Glint-Setup.exe"
+irm https://raw.githubusercontent.com/akeusel/glint/main/scripts/get.ps1 | iex
 ```
 
 > The installer is not code-signed yet. Windows SmartScreen may say it
