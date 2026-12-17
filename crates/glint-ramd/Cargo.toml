@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 glint-core.workspace = true
 glint-smbus.workspace = true
+glint-win.workspace = true
 
 [build-dependencies]
 glint-build.workspace = true

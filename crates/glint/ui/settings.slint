@@ -136,11 +136,10 @@ component PillButton inherits Rectangle {
 }
 
 component Track inherits Rectangle {
-    in property <float> minimum: 0;
-    in property <float> maximum: 100;
+    /// 0 to 100.
     in-out property <float> value;
     callback changed(float);
-    private property <float> ratio: clamp((root.value - root.minimum) / (root.maximum - root.minimum), 0, 1);
+    private property <float> ratio: clamp(root.value / 100, 0, 1);
     private property <length> knob: 20px;
     height: 28px;
     Rectangle {
@@ -169,7 +168,7 @@ component Track inherits Rectangle {
         drop-shadow-color: #00000080;
     }
     function set-from(px: length) {
-        root.value = root.minimum + clamp((px - root.knob / 2) / (root.width - root.knob), 0, 1) * (root.maximum - root.minimum);
+        root.value = clamp((px - root.knob / 2) / (root.width - root.knob), 0, 1) * 100;
         root.changed(root.value);
     }
     touch := TouchArea {
@@ -734,7 +733,6 @@ export component SettingsWindow inherits Window {
     default-font-family: "Segoe UI Variable Text";
 
     HorizontalLayout {
-        // Sidebar
         Rectangle {
             width: 236px;
             background: Theme.sidebar;
@@ -837,7 +835,6 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        // Content
         Rectangle {
             horizontal-stretch: 1;
             if root.page == -1: GlobalPage {

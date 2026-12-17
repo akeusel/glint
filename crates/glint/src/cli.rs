@@ -6,6 +6,9 @@
 //! glint color #FF0000   set every device to one color and exit
 //! glint off             turn every LED off and exit
 //! glint identify [n]    color ARGB headers in n-LED blocks (10) to count LEDs
+//! glint settings        open the settings window
+//! glint quit            close a running Glint cleanly
+//! glint list            alias of `devices`
 //! ```
 
 use std::process::ExitCode;
@@ -45,8 +48,23 @@ Usage :
   glint --version        affiche la version
 ";
 
+/// The user's config for the CLI, or the defaults. Unlike the tray, the CLI
+/// never creates `config.toml` (`glint --help` must not touch the disk).
+fn config() -> Config {
+    let path = Config::path();
+    if path.exists() {
+        Config::load(&path).unwrap_or_default()
+    } else {
+        Config::default()
+    }
+}
+
 pub fn run(cmd: &str, args: &[String]) -> ExitCode {
-    let config = Config::load(&Config::path()).unwrap_or_default();
+    if matches!((cmd, args), ("-V" | "--version" | "version", [])) {
+        println!("glint {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    let config = config();
     let l = crate::sys::lang(config.language);
     let help = l.tr(HELP_EN, HELP_FR);
     match (cmd, args) {
@@ -65,10 +83,6 @@ pub fn run(cmd: &str, args: &[String]) -> ExitCode {
             _ => fail(l.tr("the block size must be 1 to 50", "la taille des blocs doit aller de 1 à 50")),
         },
         ("quit", []) => quit(l),
-        ("-V" | "--version" | "version", []) => {
-            println!("glint {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
         ("-h" | "--help" | "help", _) => {
             print!("{help}");
             ExitCode::SUCCESS

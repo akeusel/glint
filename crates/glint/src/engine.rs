@@ -64,6 +64,7 @@ impl EngineHandle {
             rescan_at: None,
             refresh_pending: false,
             retry_delay: RETRY_AFTER_FAILURE,
+            published: None,
         };
         let thread = thread::Builder::new()
             .name("glint-engine".into())
@@ -117,6 +118,8 @@ struct Engine {
     /// A hot-plug happened: verify open devices before scanning.
     refresh_pending: bool,
     retry_delay: Duration,
+    /// The device list last passed to `on_devices`.
+    published: Option<Vec<DeviceInfo>>,
 }
 
 impl Engine {
@@ -244,10 +247,10 @@ impl Engine {
         } else {
             self.retry_delay = RETRY_AFTER_FAILURE;
         }
-        if added || open.is_empty() {
+        if added {
             self.dirty = true;
-            self.publish_devices();
         }
+        self.publish_devices();
     }
 
     /// Repaints every open device from scratch and drops the ones that are gone
@@ -292,8 +295,10 @@ impl Engine {
         self.slots.clear();
     }
 
-    fn publish_devices(&self) {
-        let list = self
+    /// Reports the open devices, only when the list differs from the last one
+    /// reported (a scan that finds nothing new must not rewrite `devices.toml`).
+    fn publish_devices(&mut self) {
+        let list: Vec<DeviceInfo> = self
             .slots
             .iter()
             .map(|s| DeviceInfo {
@@ -302,6 +307,10 @@ impl Engine {
                 zones: s.dev.zones().iter().map(|z| ZoneInfo { name: z.name.clone(), leds: z.len() }).collect(),
             })
             .collect();
+        if self.published.as_ref() == Some(&list) {
+            return;
+        }
+        self.published = Some(list.clone());
         (self.on_devices)(list);
     }
 }

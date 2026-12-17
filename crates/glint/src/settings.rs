@@ -11,25 +11,29 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
-use std::ptr::null;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use glint_core::i18n::{self, Lang, Language};
-use glint_core::{Effect, Rgb, Zone, ZoneMode};
+use glint_core::{Effect, Led, Rgb, Zone, ZoneMode};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel,
 };
-use windows_sys::Win32::Foundation::LPARAM;
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SMTO_ABORTIFHUNG, SW_RESTORE,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
+    SMTO_ABORTIFHUNG, SW_RESTORE, WM_COPYDATA,
 };
 
 use crate::config::Config;
 use crate::ipc::{self, Inventory};
+use crate::menu::{effect_label, PRESETS};
 use crate::sys;
-use crate::tray::{self, effect_label, PRESETS};
+use crate::tray;
 
 slint::include_modules!();
 
@@ -39,7 +43,6 @@ const SLOW_MS: f32 = 12_000.0;
 const FAST_MS: f32 = 700.0;
 const PREVIEW_LEDS: usize = 64;
 const SPECTRUM_SIZE: (u32, u32) = (480, 150);
-const WM_COPYDATA: u32 = 0x004A;
 
 struct State {
     config: Config,
@@ -68,6 +71,8 @@ struct Models {
     /// (device id, zone count) of what is currently shown.
     shape: RefCell<Vec<(String, usize)>>,
     preview: Rc<VecModel<slint::Color>>,
+    /// LED positions of the preview strip, built once.
+    preview_leds: Vec<Led>,
 }
 
 fn stamp(path: &Path) -> Option<SystemTime> {
@@ -135,14 +140,54 @@ fn send_to_tray(cfg: &Config) -> bool {
     ok != 0 && result != 0
 }
 
-fn focus_existing() {
-    let title = sys::wide(WINDOW_TITLE);
-    // SAFETY: NUL-terminated title; harmless if the window vanished meanwhile.
+/// Path of the executable that owns `hwnd`, lowercased.
+fn window_exe(hwnd: HWND) -> Option<String> {
+    // SAFETY: plain queries; the process handle is closed before returning.
     unsafe {
-        let h = FindWindowW(null(), title.as_ptr());
-        if !h.is_null() {
-            ShowWindow(h, SW_RESTORE);
-            SetForegroundWindow(h);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]).to_lowercase())
+    }
+}
+
+struct Search {
+    exe: String,
+    found: HWND,
+}
+
+unsafe extern "system" fn visit_window(hwnd: HWND, lp: LPARAM) -> BOOL {
+    // SAFETY: `lp` is the `Search` passed to EnumWindows, alive during the call.
+    let search = unsafe { &mut *(lp as *mut Search) };
+    let mut title = [0u16; 16]; // longer titles are truncated, so they cannot match
+                                // SAFETY: the buffer length is passed along.
+    let n = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
+    let is_ours = n > 0 && String::from_utf16_lossy(&title[..n as usize]) == WINDOW_TITLE;
+    if is_ours && window_exe(hwnd).is_some_and(|exe| exe == search.exe) {
+        search.found = hwnd;
+        return 0; // stop
+    }
+    1
+}
+
+/// Brings the open settings window forward. Matches the title *and* the owning
+/// executable: an unrelated window titled "Glint" (an Explorer folder) is left alone.
+pub fn focus_existing() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut search = Search { exe: exe.to_string_lossy().to_lowercase(), found: std::ptr::null_mut() };
+    // SAFETY: `search` outlives the synchronous enumeration.
+    unsafe {
+        EnumWindows(Some(visit_window), &mut search as *mut Search as LPARAM);
+        if !search.found.is_null() {
+            ShowWindow(search.found, SW_RESTORE);
+            SetForegroundWindow(search.found);
         }
     }
 }
@@ -207,6 +252,7 @@ pub fn run() -> ExitCode {
         zones: RefCell::default(),
         shape: RefCell::default(),
         preview: Rc::new(VecModel::from(vec![slint::Color::default(); PREVIEW_LEDS])),
+        preview_leds: Zone::linear("preview", PREVIEW_LEDS).leds,
     });
 
     let bridge = ui.global::<Bridge>();
@@ -224,29 +270,24 @@ pub fn run() -> ExitCode {
         show_language(&ui, &s);
         show_global(&ui, &s);
         models.sync(&s);
-        draw_preview(&models.preview, &s);
+        draw_preview(&models, &s);
         show_status(&ui, &s);
     }
 
-    wire_callbacks(&ui, &state, &models);
+    // The preview animates only while the effect does: a static or off
+    // effect costs no timer at all.
+    let preview_timer = Rc::new(Timer::default());
+    let animated = state.borrow().config.effect.is_animated();
+    sync_preview_timer(&preview_timer, animated, &state, &models);
 
-    // Animate the preview (only work while the window is open).
-    let preview_timer = Timer::default();
-    {
-        let (state, models) = (state.clone(), models.clone());
-        preview_timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
-            let s = state.borrow();
-            if s.config.effect.is_animated() {
-                draw_preview(&models.preview, &s);
-            }
-        });
-    }
+    wire_callbacks(&ui, &state, &models, &preview_timer);
 
     // Follow changes made elsewhere (tray menu, hand edits, hot-plug). Hand
     // edits of config.toml are applied live: no "reload" command needed.
     let watch_timer = Timer::default();
     {
         let (ui_weak, state, models) = (ui.as_weak(), state.clone(), models.clone());
+        let preview_timer = preview_timer.clone();
         watch_timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut s = state.borrow_mut();
@@ -268,6 +309,7 @@ pub fn run() -> ExitCode {
                             s.config = cfg;
                             show_language(&ui, &s);
                             show_global(&ui, &s);
+                            sync_preview_timer(&preview_timer, s.config.effect.is_animated(), &state, &models);
                             dirty = true;
                         }
                     }
@@ -277,11 +319,9 @@ pub fn run() -> ExitCode {
                     }
                 }
             }
-            // The tray menu can change it too.
-            ui.set_autostart(sys::autostart_enabled());
             if dirty {
                 models.sync(&s);
-                draw_preview(&models.preview, &s);
+                draw_preview(&models, &s);
             }
             show_status(&ui, &s);
         });
@@ -403,14 +443,27 @@ fn show_status(ui: &SettingsWindow, s: &State) {
     ui.set_status(SharedString::from(text));
 }
 
-fn draw_preview(model: &VecModel<slint::Color>, s: &State) {
-    let zone = Zone::linear("preview", PREVIEW_LEDS);
+fn draw_preview(models: &Models, s: &State) {
     let mut out = [Rgb::BLACK; PREVIEW_LEDS];
     let t = s.start.elapsed().as_millis() as u64;
-    s.config.effect.render(t, &zone.leds, &mut out);
+    s.config.effect.render(t, &models.preview_leds, &mut out);
     let level = s.config.brightness_level();
     for (i, c) in out.iter().enumerate() {
-        model.set_row_data(i, to_color(c.scale(level)));
+        models.preview.set_row_data(i, to_color(c.scale(level)));
+    }
+}
+
+/// Runs the 30 Hz preview timer only while `animated`.
+fn sync_preview_timer(timer: &Timer, animated: bool, state: &Rc<RefCell<State>>, models: &Rc<Models>) {
+    match (animated, timer.running()) {
+        (true, false) => {
+            let (state, models) = (state.clone(), models.clone());
+            timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+                draw_preview(&models, &state.borrow());
+            });
+        }
+        (false, true) => timer.stop(),
+        _ => {}
     }
 }
 
@@ -418,15 +471,18 @@ fn draw_preview(model: &VecModel<slint::Color>, s: &State) {
 fn commit(s: &mut State) {
     s.last_edit = Instant::now();
     if !send_to_tray(&s.config) {
-        if let Err(e) = s.config.save(&Config::path()) {
+        if s.config_error.is_some() {
+            // The file on disk is broken: keep it for the user to repair.
+            log!("not saving: config.toml is invalid and left untouched");
+        } else if let Err(e) = s.config.save(&Config::path()) {
             log!("cannot save the config: {e}");
         }
     }
 }
 
-fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<Models>) {
+fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<Models>, timer: &Rc<Timer>) {
     {
-        let (ui_weak, state, models) = (ui.as_weak(), state.clone(), models.clone());
+        let (ui_weak, state, models, timer) = (ui.as_weak(), state.clone(), models.clone(), timer.clone());
         ui.on_global_changed(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut s = state.borrow_mut();
@@ -452,7 +508,8 @@ fn wire_callbacks(ui: &SettingsWindow, state: &Rc<RefCell<State>>, models: &Rc<M
             ui.set_sat(sat);
             ui.set_effect_label(effect_label(&s.config.effect, s.lang).into());
             commit(&mut s);
-            draw_preview(&models.preview, &s);
+            sync_preview_timer(&timer, s.config.effect.is_animated(), &state, &models);
+            draw_preview(&models, &s);
         });
     }
 

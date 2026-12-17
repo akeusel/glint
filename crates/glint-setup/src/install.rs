@@ -26,7 +26,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// What the user chose on the welcome screen.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Options {
     pub autostart: bool,
     pub ram: bool,
@@ -39,8 +39,46 @@ pub struct Outcome {
     pub note: Option<String>,
 }
 
-/// Runs every step. `progress(fraction, text)` reports each one.
-pub fn run(opts: Options, l: Lang, progress: &dyn Fn(f32, String)) -> Result<Outcome, String> {
+/// The steps of an install, as the window shows them.
+#[derive(Clone, Copy)]
+pub enum Step {
+    Closing,
+    Copying,
+    Registering,
+    SettingUpRam,
+    RemovingRam,
+    Starting,
+}
+
+impl Step {
+    /// The steps every install goes through (`--dry-run` walks these).
+    pub const ALWAYS: [Step; 4] = [Step::Closing, Step::Copying, Step::Registering, Step::Starting];
+
+    /// How far along the progress bar the step starts.
+    pub fn fraction(self) -> f32 {
+        match self {
+            Step::Closing => 0.08,
+            Step::Copying => 0.25,
+            Step::Registering => 0.55,
+            Step::SettingUpRam | Step::RemovingRam => 0.72,
+            Step::Starting => 0.92,
+        }
+    }
+
+    pub fn text(self, l: Lang) -> &'static str {
+        match self {
+            Step::Closing => l.tr("Closing Glint…", "Fermeture de Glint…"),
+            Step::Copying => l.tr("Copying files…", "Copie des fichiers…"),
+            Step::Registering => l.tr("Adding Glint to the Start menu…", "Ajout au menu Démarrer…"),
+            Step::SettingUpRam => l.tr("Setting up RAM lighting…", "Configuration de l'éclairage de la RAM…"),
+            Step::RemovingRam => l.tr("Removing RAM lighting…", "Retrait de l'éclairage de la RAM…"),
+            Step::Starting => l.tr("Starting Glint…", "Démarrage de Glint…"),
+        }
+    }
+}
+
+/// Runs every step, reporting each one to `progress`.
+pub fn run(opts: Options, l: Lang, progress: &dyn Fn(Step)) -> Result<Outcome, String> {
     let paths = Paths::resolve();
     let install = paths
         .install
@@ -48,15 +86,15 @@ pub fn run(opts: Options, l: Lang, progress: &dyn Fn(f32, String)) -> Result<Out
         .ok_or_else(|| l.tr("No program folder.", "Dossier des programmes introuvable.").to_owned())?;
     let fail = |what: &str, e: io::Error| format!("{what}\n{e}");
 
-    progress(0.08, l.tr("Closing Glint…", "Fermeture de Glint…").into());
+    progress(Step::Closing);
     glint_win::stop_glint(Some(install));
 
-    progress(0.25, l.tr("Copying files…", "Copie des fichiers…").into());
+    progress(Step::Copying);
     copy_files(install).map_err(|e| {
         fail(l.tr("Glint's files could not be copied.", "Les fichiers de Glint n'ont pas pu être copiés."), e)
     })?;
 
-    progress(0.55, l.tr("Adding Glint to the Start menu…", "Ajout au menu Démarrer…").into());
+    progress(Step::Registering);
     let exe = install.join("glint.exe");
     register(install, paths.programs.as_deref(), l, opts.autostart).map_err(|e| {
         fail(
@@ -67,21 +105,20 @@ pub fn run(opts: Options, l: Lang, progress: &dyn Fn(f32, String)) -> Result<Out
 
     let mut note = None;
     if opts.ram {
-        progress(0.72, l.tr("Setting up RAM lighting…", "Configuration de l'éclairage de la RAM…").into());
+        progress(Step::SettingUpRam);
         note = ram_note(run_elevated(service::INSTALL_FLAG), l);
     } else if opts.ram_was_installed {
-        progress(0.72, l.tr("Removing RAM lighting…", "Retrait de l'éclairage de la RAM…").into());
-        if run_elevated(service::REMOVE_FLAG) != Elevated::Exited(code::OK) {
+        progress(Step::RemovingRam);
+        if run_elevated(glint_win::REMOVE_RAM_SERVICE_FLAG) != Elevated::Exited(code::OK) {
             note =
                 Some(l.tr("The RAM service is still installed.", "Le service de la RAM est toujours installé.").into());
         }
     }
 
-    progress(0.92, l.tr("Starting Glint…", "Démarrage de Glint…").into());
+    progress(Step::Starting);
     Command::new(&exe)
         .spawn()
         .map_err(|e| fail(l.tr("Glint could not be started.", "Glint n'a pas pu être démarré."), e))?;
-    progress(1.0, String::new());
     Ok(Outcome { note })
 }
 
@@ -120,10 +157,7 @@ fn copy_files(install: &Path) -> io::Result<()> {
             let _ = std::fs::remove_file(&tmp);
         })?;
     }
-    // Leftovers of versions installed by the old PowerShell script.
-    for old in ["glint.ico", "uninstall.ps1", "ram-service.ps1"] {
-        let _ = std::fs::remove_file(install.join(old));
-    }
+    std::fs::write(install.join("THIRD_PARTY_NOTICES.txt"), payload::NOTICES)?;
     Ok(())
 }
 

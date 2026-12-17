@@ -7,9 +7,18 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 - One-line install or update from PowerShell, `scripts/get.ps1`: downloads the latest `Glint-Setup.exe`, checks its SHA-256 against the release, clears the Internet mark and opens it. AI agents are pointed to it by `CLAUDE.md`.
 - `CODE_SIGNING.md`: the code signing policy (free signing requested from the SignPath Foundation).
+- `THIRD_PARTY_NOTICES`: the licenses of what the installer ships, installed next to Glint.
 
 ### Changed
-- The repository is public.
+- `scripts/install.ps1` builds the installer and runs it; `scripts/ram-service.ps1` is gone (the installer sets up the RAM service).
+- `uninstall.exe /quiet` waits until the uninstall is complete and returns its result.
+
+### Fixed
+- A `config.toml` that fails to load is no longer overwritten by defaults on the next change; quitting no longer drops a change made less than half a second before.
+- Clicking the tray icon while the settings window is open brings that window forward instead of starting a second one.
+- RAM service: a client that connects without completing the handshake is disconnected after 30 s, so it cannot block Glint.
+- Logitech HID++: the mouse is handed back to its firmware even when the last lighting command fails.
+- Less work while dragging a slider, and no preview redraw while the lighting is static.
 
 ## [1.0.0] - 2026-12-06
 
@@ -46,7 +55,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Logitech G502 HERO: only the logo is shown. The firmware also lists a "primary" zone that has no LED on this mouse.
 - The shared SMBus mutex, when the RAM service creates it, can now still be used by monitoring tools running as administrator.
 
-## [0.1.0]
+## [0.1.0] - 2026-11-21
 
 ### Added
 - First version: tray app with a settings window, per-device and per-zone control.
@@ -54,3 +63,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   - Gigabyte RGB Fusion 2 (motherboard and ARGB headers);
   - Logitech G502 HERO;
   - SteelSeries Apex Pro TKL Gen 3.
+
+[Unreleased]: https://github.com/akeusel/glint/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/akeusel/glint/releases/tag/v1.0.0

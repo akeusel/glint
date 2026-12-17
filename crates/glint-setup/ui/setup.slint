@@ -1,16 +1,11 @@
-// Glint – installer window.
-//
-// Four quiet screens: welcome (two options and one button), progress, done,
-// and a problem. Same palette and controls as the settings window. Pure view:
-// Rust drives the steps and sets the texts it composes itself.
-//
-// Texts are English, wrapped in @tr(); French lives in translations/fr.
+// Glint – installer window. Pure view: Rust drives the steps and sets the
+// texts it composes; the rest is English in @tr(), French in translations/fr.
+// Same palette and controls as the settings window.
 
 global Theme {
     out property <color> window: #1f1f1f;
     out property <color> card: #2b2b2b;
     out property <color> hairline: #ffffff12;
-    out property <color> hover: #ffffff0d;
     out property <color> control: #ffffff14;
     out property <color> control-on: #ffffff33;
     out property <color> text: #f5f5f7;
@@ -24,12 +19,15 @@ global Theme {
 
 component Toggle inherits Rectangle {
     in property <bool> on;
-    in property <bool> enabled: true;
+    in property <string> label;
     callback toggled(bool);
     width: 44px;
     height: 26px;
     border-radius: self.height / 2;
-    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(!root.on); }
     background: root.on ? Theme.green : Theme.control-on;
     animate background { duration: 180ms; }
     Rectangle {
@@ -45,7 +43,6 @@ component Toggle inherits Rectangle {
         animate x { duration: 180ms; easing: ease-out; }
     }
     TouchArea {
-        enabled: root.enabled;
         clicked => { root.toggled(!root.on); }
     }
 }
@@ -291,6 +288,7 @@ export component SetupWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Toggle {
+                            label: @tr("Start with Windows");
                             on: root.autostart;
                             toggled(on) => { root.autostart = on; }
                         }
@@ -310,6 +308,7 @@ export component SetupWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         if root.pawnio: Toggle {
+                            label: @tr("RAM lighting");
                             on: root.ram;
                             toggled(on) => { root.ram = on; }
                         }
@@ -328,14 +327,11 @@ export component SetupWindow inherits Window {
             clicked => { root.install(); }
         }
         Rectangle { height: 14px; }
-        HorizontalLayout {
-            alignment: center;
-            spacing: 6px;
-            Text {
-                text: @tr("For your account only. Your settings are kept.");
-                font-size: 11px;
-                color: Theme.text-3;
-            }
+        Text {
+            horizontal-alignment: center;
+            text: @tr("For your account only. Your settings are kept.");
+            font-size: 11px;
+            color: Theme.text-3;
         }
         if root.installed: HorizontalLayout {
             alignment: center;

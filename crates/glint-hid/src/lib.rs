@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use glint_core::Result;
 
+#[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
 #[cfg(windows)]

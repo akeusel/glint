@@ -31,7 +31,6 @@ use crate::{pad, parse_path_ids, Hid, HidInfo};
 
 const WRITE_TIMEOUT: Duration = Duration::from_millis(1000);
 
-/// Owned Win32 handle.
 struct Handle(HANDLE);
 
 // SAFETY: a file/event handle is a process-wide kernel object reference; it can
@@ -185,16 +184,15 @@ impl HidDevice {
         let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
         let wait = unsafe { WaitForSingleObject(self.event.0, ms) };
         let mut n = 0u32;
-        if wait == WAIT_TIMEOUT {
-            // Cancel and wait for the cancellation so the buffer is free again.
+        if wait != WAIT_OBJECT_0 {
+            let failure = (wait != WAIT_TIMEOUT).then(last_error);
+            // Whatever happened, the transfer may still be in flight: cancel it
+            // and wait until the kernel is done with `ov` and the buffer.
             unsafe {
                 CancelIoEx(h, &ov);
                 GetOverlappedResult(h, &ov, &mut n, 1);
             }
-            return Ok(None);
-        }
-        if wait != WAIT_OBJECT_0 {
-            return Err(last_error());
+            return failure.map_or(Ok(None), Err);
         }
         if unsafe { GetOverlappedResult(h, &ov, &mut n, 0) } == 0 {
             return Err(last_error());

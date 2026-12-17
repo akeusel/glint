@@ -1,5 +1,9 @@
 # Code signing policy
 
+> **Status:** signing through the SignPath Foundation has been requested.
+> Until it is approved, releases are not signed; this page describes how they
+> will be once it is.
+
 Free code signing provided by [SignPath.io](https://about.signpath.io),
 certificate by [SignPath Foundation](https://signpath.org).
 

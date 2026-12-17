@@ -75,10 +75,6 @@ impl Default for Scene {
 }
 
 impl Scene {
-    pub fn device(&self, id: &str) -> DeviceScene {
-        self.devices.get(id).cloned().unwrap_or_default()
-    }
-
     /// Mutable access, creating the entry on demand.
     pub fn device_mut(&mut self, id: &str) -> &mut DeviceScene {
         self.devices.entry(id.to_owned()).or_default()

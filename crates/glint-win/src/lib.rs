@@ -25,27 +25,31 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ,
     RRF_RT_REG_SZ,
 };
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+    CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE,
     SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, INFINITE,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_ProgramFiles, FOLDERID_Programs, FOLDERID_RoamingAppData, FOLDERID_UserProgramFiles, SHGetKnownFolderPath,
-    ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_Programs, FOLDERID_RoamingAppData,
+    FOLDERID_UserProgramFiles, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DONT_VERIFY, SEE_MASK_NOASYNC,
+    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, RegisterWindowMessageW, SW_HIDE};
 
 /// `DELETE` standard access right.
-pub const DELETE: u32 = 0x0001_0000;
+const DELETE: u32 = 0x0001_0000;
 /// Service of the PawnIO driver the RAM service depends on.
-pub const PAWNIO_SERVICE: &str = "PawnIO";
+const PAWNIO_SERVICE: &str = "PawnIO";
+/// Argument of the elevated helper (installer and uninstaller) that removes
+/// the RAM service.
+pub const REMOVE_RAM_SERVICE_FLAG: &str = "--remove-ram-service";
 
 /// DLLs loaded at run time come from System32 only: the installer runs from
 /// the Downloads folder and the uninstaller's copy from `%TEMP%`, where
@@ -68,12 +72,11 @@ pub fn wide_path(p: &Path) -> Vec<u16> {
 }
 
 fn known_folder(id: &GUID) -> Option<PathBuf> {
-    // The path even if the folder does not exist yet: on a new PC,
-    // %LOCALAPPDATA%\Programs only appears with the first per-user app.
-    const KF_FLAG_DONT_VERIFY: u32 = 0x4000;
     let mut p: PWSTR = null_mut();
+    // DONT_VERIFY: the path even if the folder does not exist yet; on a new
+    // PC, %LOCALAPPDATA%\Programs only appears with the first per-user app.
     // SAFETY: out-parameter; the string is freed with CoTaskMemFree.
-    let hr = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, null_mut(), &mut p) };
+    let hr = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut p) };
     let path = (hr == S_OK).then(|| {
         // SAFETY: SHGetKnownFolderPath returns a NUL-terminated string.
         let len = (0..).take_while(|&i| unsafe { *p.add(i) } != 0).count();
@@ -97,6 +100,11 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// `winget.exe`, by full path, if the App Installer is present.
+    pub fn winget() -> Option<PathBuf> {
+        known_folder(&FOLDERID_LocalAppData).map(|p| p.join(r"Microsoft\WindowsApps\winget.exe")).filter(|p| p.exists())
+    }
+
     pub fn resolve() -> Self {
         Self {
             install: known_folder(&FOLDERID_UserProgramFiles).map(|p| p.join(app::DIR_NAME)),
@@ -121,8 +129,7 @@ pub fn lang(data: Option<&Path>) -> Lang {
 
 // -------------------------------------------------------------- processes --
 
-/// An owned kernel handle.
-pub struct Owned(pub HANDLE);
+struct Owned(HANDLE);
 
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -210,9 +217,18 @@ pub enum Elevated {
     Declined,
 }
 
-/// Runs this exe elevated with `args` and waits for it (up to two minutes).
+/// Runs this exe elevated with `args` and waits for it.
+///
+/// The exe may live in a folder the user can write to (Downloads, `%TEMP%`):
+/// it is held open without write or delete sharing until the elevated process
+/// has ended, so nothing can swap it between the prompt and the start.
 pub fn run_elevated(args: &str) -> Elevated {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
     let Ok(me) = std::env::current_exe() else { return Elevated::Declined };
+    let Ok(_lock) = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&me) else {
+        return Elevated::Declined;
+    };
     let file = wide_path(&me);
     let verb = wide("runas");
     let params = wide(args);
@@ -230,7 +246,8 @@ pub fn run_elevated(args: &str) -> Elevated {
             return Elevated::Declined;
         }
         let process = Owned(sei.hProcess);
-        WaitForSingleObject(process.0, 120_000);
+        // The helpers end on their own (bounded service stop, file writes).
+        WaitForSingleObject(process.0, INFINITE);
         let mut code = 1u32;
         GetExitCodeProcess(process.0, &mut code);
         Elevated::Exited(code)
@@ -240,22 +257,32 @@ pub fn run_elevated(args: &str) -> Elevated {
 // ---------------------------------------------------------------- service --
 
 /// An owned Service Control Manager or service handle.
-pub struct Sc(pub isize);
+pub struct Sc(SC_HANDLE);
 
 impl Sc {
-    /// The local SCM.
+    /// Opens the local Service Control Manager.
     pub fn open(access: u32) -> Option<Self> {
         // SAFETY: local SCM, default database.
         let h = unsafe { OpenSCManagerW(null(), null(), access) };
-        (!h.is_null()).then(|| Self(h as isize))
+        Self::own(h)
     }
 
-    /// One service, from an SCM handle.
+    /// Takes ownership of a handle from `OpenSCManagerW`, `OpenServiceW` or
+    /// `CreateServiceW`; `None` if it is null.
+    pub fn own(h: SC_HANDLE) -> Option<Self> {
+        (!h.is_null()).then_some(Self(h))
+    }
+
+    /// The raw handle, for calls this type does not wrap.
+    pub fn raw(&self) -> SC_HANDLE {
+        self.0
+    }
+
+    /// Opens one service through this SCM handle.
     pub fn service(&self, name: &str, access: u32) -> Option<Sc> {
         let name = wide(name);
         // SAFETY: valid SCM handle and name.
-        let h = unsafe { OpenServiceW(self.0 as _, name.as_ptr(), access) };
-        (!h.is_null()).then(|| Sc(h as isize))
+        Self::own(unsafe { OpenServiceW(self.0, name.as_ptr(), access) })
     }
 
     /// Stops this service and waits (up to 10 s) until it has.
@@ -263,9 +290,9 @@ impl Sc {
         // SAFETY: valid service handle; `status` is an out-parameter.
         unsafe {
             let mut status: SERVICE_STATUS = zeroed();
-            ControlService(self.0 as _, SERVICE_CONTROL_STOP, &mut status);
+            ControlService(self.0, SERVICE_CONTROL_STOP, &mut status);
             let deadline = Instant::now() + Duration::from_secs(10);
-            while QueryServiceStatus(self.0 as _, &mut status) != 0
+            while QueryServiceStatus(self.0, &mut status) != 0
                 && status.dwCurrentState != SERVICE_STOPPED
                 && Instant::now() < deadline
             {
@@ -278,7 +305,7 @@ impl Sc {
 impl Drop for Sc {
     fn drop(&mut self) {
         // SAFETY: owned SCM/service handle.
-        unsafe { CloseServiceHandle(self.0 as _) };
+        unsafe { CloseServiceHandle(self.0) };
     }
 }
 
@@ -286,12 +313,12 @@ fn service_exists(name: &str) -> bool {
     Sc::open(SC_MANAGER_CONNECT).and_then(|scm| scm.service(name, SERVICE_QUERY_STATUS)).is_some()
 }
 
-/// Glint's RAM service is installed.
+/// Whether Glint's RAM service is installed.
 pub fn ram_service_installed() -> bool {
     service_exists(SERVICE_NAME)
 }
 
-/// The PawnIO driver (needed by the RAM service) is installed.
+/// Whether the PawnIO driver, which the RAM service needs, is installed.
 pub fn pawnio_installed() -> bool {
     service_exists(PAWNIO_SERVICE)
 }
@@ -302,7 +329,7 @@ pub fn remove_ram_service() -> bool {
     if let Some(svc) = scm.service(SERVICE_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE) {
         svc.stop();
         // SAFETY: valid service handle.
-        if unsafe { DeleteService(svc.0 as _) } == 0 {
+        if unsafe { DeleteService(svc.0) } == 0 {
             return false;
         }
     }
@@ -362,7 +389,7 @@ pub fn reg_set_string(key: &str, value: &str, data: &str) -> io::Result<()> {
     // SAFETY: valid strings; the size includes the terminating NUL.
     check(unsafe {
         RegSetKeyValueW(
-            HKEY_CURRENT_USER as HKEY,
+            HKEY_CURRENT_USER,
             key.as_ptr(),
             value.as_ptr(),
             REG_SZ,
@@ -396,7 +423,7 @@ pub fn installed_version() -> Option<String> {
     reg_string(app::UNINSTALL_KEY, "DisplayVersion")
 }
 
-/// Glint starts with Windows.
+/// Whether Glint starts with Windows.
 pub fn autostart_enabled() -> bool {
     reg_string(app::RUN_KEY, app::RUN_VALUE).is_some()
 }
@@ -409,5 +436,34 @@ pub fn remove_registration(programs: Option<&Path>) {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, uninstall_key.as_ptr()) };
     if let Some(p) = programs {
         let _ = std::fs::remove_file(p.join(app::SHORTCUT_NAME));
+    }
+}
+
+// ----------------------------------------------------------------- hashing --
+
+/// SHA-256 of `data` (Windows CNG).
+pub fn sha256(data: &[u8]) -> io::Result<[u8; 32]> {
+    use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let len = u32::try_from(data.len()).map_err(|_| io::Error::other("input too large"))?;
+    let mut out = [0u8; 32];
+    // SAFETY: input and output buffers are valid for the given lengths.
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, data.as_ptr(), len, out.as_mut_ptr(), 32) };
+    if status != 0 {
+        return Err(io::Error::other(format!("BCryptHash failed ({status:#x})")));
+    }
+    Ok(out)
+}
+
+/// Lower-case hexadecimal.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sha256_matches_the_standard_vector() {
+        let h = super::sha256(b"abc").unwrap();
+        assert_eq!(super::hex(&h), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

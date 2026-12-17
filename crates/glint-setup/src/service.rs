@@ -14,7 +14,7 @@
 use std::io;
 use std::mem::zeroed;
 use std::path::Path;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 use glint_core::ram_proto::SERVICE_NAME;
 use glint_win::{wide, Paths, Sc};
@@ -30,7 +30,6 @@ use windows_sys::Win32::System::Services::{
 use crate::payload;
 
 pub const INSTALL_FLAG: &str = "--install-ram-service";
-pub const REMOVE_FLAG: &str = "--remove-ram-service";
 
 /// Exit codes of the elevated helper, so the window can say what went wrong.
 pub mod code {
@@ -56,9 +55,8 @@ pub fn install() -> u32 {
     let (Ok(exe), Ok(module)) = (payload::RAM_SERVICE.unpack(), payload::PAWNIO_MODULE.unpack()) else {
         return code::BAD_MODULE;
     };
-    let digest: String = match glint_smbus::pawnio::sha256(&module) {
-        Ok(d) => d.iter().map(|b| format!("{b:02x}")).collect(),
-        Err(_) => return code::BAD_MODULE,
+    let Ok(digest) = glint_win::sha256(&module).map(|d| glint_win::hex(&d)) else {
+        return code::BAD_MODULE;
     };
     if !MODULE_SHA256.trim().eq_ignore_ascii_case(&digest) {
         return code::BAD_MODULE;
@@ -79,8 +77,20 @@ fn setup(exe: &[u8], module: &[u8]) -> io::Result<()> {
     if let Some(svc) = &existing {
         svc.stop();
     }
+    let result = update(&scm, existing, &dir, exe, module);
+    if result.is_err() {
+        // Whatever failed, never leave a previously working service stopped.
+        if let Some(svc) = scm.service(SERVICE_NAME, SERVICE_ALL_ACCESS) {
+            // SAFETY: valid service handle, no arguments.
+            unsafe { StartServiceW(svc.raw(), 0, null()) };
+        }
+    }
+    result
+}
 
-    std::fs::create_dir_all(&dir)?;
+/// Writes the files, then creates or reconfigures the service and starts it.
+fn update(scm: &Sc, existing: Option<Sc>, dir: &Path, exe: &[u8], module: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
     write_patiently(&dir.join(EXE), exe)?;
     write_patiently(&dir.join(MODULE), module)?;
 
@@ -91,13 +101,13 @@ fn setup(exe: &[u8], module: &[u8]) -> io::Result<()> {
             // SAFETY: valid service handle; null leaves a setting unchanged.
             let ok = unsafe {
                 ChangeServiceConfigW(
-                    svc.0 as _,
+                    svc.raw(),
                     SERVICE_WIN32_OWN_PROCESS,
                     SERVICE_AUTO_START,
                     SERVICE_ERROR_NORMAL,
                     path.as_ptr(),
                     null(),
-                    null_mut_u32(),
+                    null_mut(),
                     null(),
                     null(),
                     null(),
@@ -114,7 +124,7 @@ fn setup(exe: &[u8], module: &[u8]) -> io::Result<()> {
             // SAFETY: valid SCM handle and strings; LocalSystem account.
             let h = unsafe {
                 CreateServiceW(
-                    scm.0 as _,
+                    scm.raw(),
                     name.as_ptr(),
                     display.as_ptr(),
                     SERVICE_ALL_ACCESS,
@@ -123,22 +133,19 @@ fn setup(exe: &[u8], module: &[u8]) -> io::Result<()> {
                     SERVICE_ERROR_NORMAL,
                     path.as_ptr(),
                     null(),
-                    null_mut_u32(),
+                    null_mut(),
                     null(),
                     null(),
                     null(),
                 )
             };
-            if h.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            Sc(h as isize)
+            Sc::own(h).ok_or_else(io::Error::last_os_error)?
         }
     };
     configure(&svc)?;
 
     // SAFETY: valid service handle, no arguments.
-    if unsafe { StartServiceW(svc.0 as _, 0, null()) } == 0 {
+    if unsafe { StartServiceW(svc.raw(), 0, null()) } == 0 {
         let e = io::Error::last_os_error();
         if e.raw_os_error() != Some(ERROR_SERVICE_ALREADY_RUNNING as i32) {
             return Err(e);
@@ -147,13 +154,9 @@ fn setup(exe: &[u8], module: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn null_mut_u32() -> *mut u32 {
-    std::ptr::null_mut()
-}
-
 /// Description, restart on failure, minimal privileges, own service SID.
 fn configure(svc: &Sc) -> io::Result<()> {
-    let h = svc.0 as _;
+    let h = svc.raw();
     let mut description = wide(DESCRIPTION);
     let desc = SERVICE_DESCRIPTIONW { lpDescription: description.as_mut_ptr() };
 

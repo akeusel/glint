@@ -1,3 +1,5 @@
+//! Small Win32 helpers: DLL search hardening, wide strings, owned handles.
+
 use std::iter::once;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};

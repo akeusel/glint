@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag such as v1.0.0: this builds Glint-Setup.exe on a clean Windows
-# runner and publishes it, with its SHA-256, as a GitHub release.
+# Push a tag such as v1.2.0: this checks it, builds Glint-Setup.exe on a clean
+# Windows runner, tests it end to end and publishes it, with its SHA-256, as a
+# GitHub release.
 on:
   push:
     tags: ['v*']
@@ -13,9 +14,25 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the tag and the release notes
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $cargo = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($version -ne $cargo) { throw "Tag ${{ github.ref_name }} does not match Cargo.toml's version $cargo." }
+          $text = Get-Content CHANGELOG.md -Raw
+          $pattern = '(?ms)^## \[' + [regex]::Escape($version) + '\][^\r\n]*\r?\n(.*?)(?=^## |^\[[^\]]+\]: |\z)'
+          $notes = [regex]::Match($text, $pattern).Groups[1].Value.Trim()
+          if (-not $notes) { throw "CHANGELOG.md has no section for $version." }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Set-Content dist\notes.md $notes -Encoding utf8
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
       - name: Build Glint-Setup.exe
@@ -23,27 +40,16 @@ jobs:
       - name: End-to-end install, update, uninstall
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem dist\Glint-Setup-*.exe).FullName
-          $version = $exe -replace '.*Glint-Setup-(.*)\.exe$', '$1'
-          & .github\scripts\e2e.ps1 -Exe $exe -Version $version
-      - name: Check the tag matches the version
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          & .github\scripts\e2e.ps1 -Exe (Resolve-Path "dist\Glint-Setup-$version.exe") -Version $version
+      - name: Stable file name and SHA-256
         shell: pwsh
         run: |
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          if (-not (Test-Path "dist\Glint-Setup-$version.exe")) { throw "Tag ${{ github.ref_name }} does not match Cargo.toml's version" }
           # A stable name, so that .../releases/latest/download/Glint-Setup.exe always works.
-          Copy-Item "dist\Glint-Setup-$version.exe" dist\Glint-Setup.exe
+          Copy-Item "dist\Glint-Setup-$('${{ github.ref_name }}'.TrimStart('v')).exe" dist\Glint-Setup.exe
           $hash = (Get-FileHash dist\Glint-Setup.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content dist\Glint-Setup.exe.sha256 "$hash  Glint-Setup.exe" -Encoding ascii
-      - name: Release notes from CHANGELOG.md
-        shell: pwsh
-        run: |
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          $text = Get-Content CHANGELOG.md -Raw
-          $pattern = '(?ms)^## \[?' + [regex]::Escape($version) + '\]?[^\r\n]*\r?\n(.*?)(?=^## |\z)'
-          $m = [regex]::Match($text, $pattern)
-          Set-Content dist\notes.md $m.Groups[1].Value.Trim() -Encoding utf8
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
         with:
           name: Glint ${{ github.ref_name }}
           body_path: dist/notes.md

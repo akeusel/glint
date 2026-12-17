@@ -1,7 +1,7 @@
 //! Windows resources shared by every Glint executable, generated at build time:
 //!
 //! * the application icon (resource id 1, also used by dialogs);
-//! * `VERSIONINFO`, from the crate version (Explorer â†’ Properties â†’ Details);
+//! * `VERSIONINFO`, from the crate version (Explorer > Properties > Details);
 //! * an application manifest: Windows 10/11, per-monitor DPI awareness (crisp
 //!   menus and icons), UTF-8 code page, Common Controls 6 (modern dialogs), and
 //!   `asInvoker`: privileges are requested explicitly, never by manifest.
@@ -9,7 +9,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Resources<'a> {
     /// `FileDescription`, shown by Task Manager and the UAC prompt.
@@ -39,7 +39,7 @@ impl Resources<'_> {
         fs::write(&manifest, self.manifest(&dotted)).expect("write manifest");
 
         let mut rc = String::new();
-        let path = |p: &PathBuf| p.display().to_string().replace('\\', "/");
+        let path = |p: &Path| p.display().to_string().replace('\\', "/");
         let _ = writeln!(rc, "#pragma code_page(65001)");
         let _ = writeln!(rc, "1 ICON \"{}\"", path(&icon));
         let _ = writeln!(rc, "1 24 \"{}\"", path(&manifest)); // RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID
@@ -53,7 +53,7 @@ FILETYPE 0x1
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
-    BLOCK "040C04B0"
+    BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Glint"
       VALUE "ProductName", "Glint"
@@ -67,7 +67,7 @@ BEGIN
   END
   BLOCK "VarFileInfo"
   BEGIN
-    VALUE "Translation", 0x040C, 1200
+    VALUE "Translation", 0x0409, 1200
   END
 END"#,
             c = v.map(|n| n.to_string()).join(","),

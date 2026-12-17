@@ -18,6 +18,9 @@ pub const UNINSTALL: File = packed!("uninstall.exe");
 pub const RAM_SERVICE: File = packed!("glint-ramd.exe");
 pub const PAWNIO_MODULE: File = packed!("SmbusI801.bin");
 
+/// Licenses of what the installer ships, installed next to the program.
+pub const NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES.md");
+
 /// Nothing a payload file can legitimately expand to exceeds this.
 const MAX_SIZE: usize = 64 << 20;
 

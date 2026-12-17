@@ -77,6 +77,11 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
     set_state(SERVICE_START_PENDING, NO_ERROR);
     // SAFETY: manual-reset, unnamed event.
     let stop = Handle(unsafe { CreateEventW(null(), 1, 0, null()) });
+    if stop.0.is_null() {
+        log!("CreateEventW failed: {}", std::io::Error::last_os_error());
+        set_state(SERVICE_STOPPED, 1);
+        return;
+    }
     STOP.store(stop.0, Ordering::Release);
     set_state(SERVICE_RUNNING, NO_ERROR);
     log!("started (glint-ramd {})", env!("CARGO_PKG_VERSION"));

@@ -18,13 +18,11 @@ impl Rgb {
         Self { r, g, b }
     }
 
-    /// Builds a color from a `0xRRGGBB` integer.
     #[inline]
     pub const fn from_u32(v: u32) -> Self {
         Self::new((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
-    /// Returns the color as a `0xRRGGBB` integer.
     #[inline]
     pub const fn to_u32(self) -> u32 {
         (self.r as u32) << 16 | (self.g as u32) << 8 | self.b as u32

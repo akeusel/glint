@@ -1,4 +1,4 @@
-//! Console commands (diagnostics for administrators, in English).
+//! Console commands (diagnostics for administrators).
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -137,6 +137,9 @@ unsafe extern "system" fn on_ctrl_c(_: u32) -> i32 {
 pub fn run() -> i32 {
     // SAFETY: manual-reset, unnamed event.
     let stop = Handle(unsafe { CreateEventW(null(), 1, 0, null()) });
+    if stop.0.is_null() {
+        return fail(std::io::Error::last_os_error());
+    }
     STOP.store(stop.0, Ordering::Release);
     // SAFETY: the handler only signals the event.
     unsafe { SetConsoleCtrlHandler(Some(on_ctrl_c), 1) };

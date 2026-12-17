@@ -130,14 +130,14 @@ impl CorsairRam {
                     return Err(os_error(e));
                 }
             }
-            match WaitForSingleObject(self.event.0, timeout.as_millis() as u32) {
-                WAIT_OBJECT_0 => {}
-                WAIT_TIMEOUT => {
-                    CancelIoEx(self.pipe.0, &ov);
-                    GetOverlappedResult(self.pipe.0, &ov, &mut n, 1);
-                    return Err(Error::Timeout);
-                }
-                _ => return Err(Error::Io(io::Error::last_os_error())),
+            let wait = WaitForSingleObject(self.event.0, timeout.as_millis() as u32);
+            if wait != WAIT_OBJECT_0 {
+                let failure = if wait == WAIT_TIMEOUT { Error::Timeout } else { Error::Io(io::Error::last_os_error()) };
+                // The transfer may still be in flight: cancel it and wait until
+                // the kernel is done with `ov` and the buffers.
+                CancelIoEx(self.pipe.0, &ov);
+                GetOverlappedResult(self.pipe.0, &ov, &mut n, 1);
+                return Err(failure);
             }
             if GetOverlappedResult(self.pipe.0, &ov, &mut n, 0) == 0 {
                 return Err(Error::Io(io::Error::last_os_error()));
@@ -225,6 +225,10 @@ impl Device for CorsairRam {
     }
 
     fn write(&mut self, colors: &[Rgb]) -> Result<()> {
+        let expected: usize = self.sticks.iter().map(|s| usize::from(s.leds)).sum();
+        if colors.len() != expected {
+            return Err(Error::protocol(format!("RAM: {} colors for {expected} LEDs", colors.len())));
+        }
         let mut start = 0;
         for i in 0..self.sticks.len() {
             let range = start..start + usize::from(self.sticks[i].leds);

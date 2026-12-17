@@ -12,7 +12,7 @@
 //! The window runs without privileges: Glint installs per user. Only the
 //! optional RAM service needs an administrator; for it the installer
 //! relaunches itself elevated with `--install-ram-service` (or
-//! `--remove-ram-service`), a mode with no window and no other input.
+//! `--remove-ram-service`), modes with no window and no other input.
 //!
 //! The payload (`glint.exe`, `uninstall.exe`, `glint-ramd.exe` and the
 //! PawnIO module) is compressed into this exe at build time: see `build.rs`.
@@ -44,7 +44,7 @@ fn main() -> std::process::ExitCode {
     if has(service::INSTALL_FLAG) {
         return ExitCode::from(service::install() as u8);
     }
-    if has(service::REMOVE_FLAG) {
+    if has(glint_win::REMOVE_RAM_SERVICE_FLAG) {
         return if glint_win::remove_ram_service() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     if has("--silent") {
@@ -66,7 +66,7 @@ fn silent(autostart: bool) -> std::process::ExitCode {
     // No window to show a problem in: the steps and any error go to
     // %TEMP%\Glint-Setup.log.
     let log = std::cell::RefCell::new(String::new());
-    let result = install::run(opts, l, &|_, step| log.borrow_mut().push_str(&(step + "\n")));
+    let result = install::run(opts, l, &|step| log.borrow_mut().push_str(&format!("{}\n", step.text(l))));
     let mut log = log.into_inner();
     log.push_str(&match &result {
         Ok(outcome) => format!("Glint {} installed. {}\n", install::VERSION, outcome.note.as_deref().unwrap_or("")),

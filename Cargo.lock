@@ -1486,6 +1486,7 @@ dependencies = [
  "glint-build",
  "glint-core",
  "glint-smbus",
+ "glint-win",
  "windows-sys 0.59.0",
 ]
 
@@ -1495,7 +1496,6 @@ version = "1.0.0"
 dependencies = [
  "glint-build",
  "glint-core",
- "glint-smbus",
  "glint-win",
  "miniz_oxide 0.8.9",
  "slint",

@@ -29,6 +29,8 @@ mod engine;
 #[cfg(windows)]
 mod icon;
 #[cfg(windows)]
+mod menu;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod sys;

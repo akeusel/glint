@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Downloads the signed PawnIO SMBus module used by the Glint RAM service.
 
@@ -22,7 +22,7 @@ $module = Join-Path $dir 'SmbusI801.bin'
 $pinFile = Join-Path $dir 'SmbusI801.bin.sha256'
 
 $version = '0.2.12'
-$url = "https://github.com/namazso/PawnIO.Modules/releases/download/$version/release_0_2_12.zip"
+$url = "https://github.com/namazso/PawnIO.Modules/releases/download/$version/release_$($version -replace '\.', '_').zip"
 $zipSha256 = '09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971b178a65244fb0af9d'
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("glint-pawnio-" + [guid]::NewGuid())
@@ -33,12 +33,12 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
     $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-    if ($got -ne $zipSha256) { throw "Archive inattendue (SHA-256 $got) : abandon." }
+    if ($got -ne $zipSha256) { throw "Unexpected archive (SHA-256 $got): aborting." }
 
     $out = Join-Path $tmp 'x'
     Expand-Archive $zip $out
     $found = @(Get-ChildItem $out -Recurse -Filter 'SmbusI801.bin')
-    if ($found.Count -ne 1) { throw "SmbusI801.bin introuvable (ou en double) dans l'archive." }
+    if ($found.Count -ne 1) { throw "SmbusI801.bin is missing from the archive, or there is more than one." }
 
     $sha = (Get-FileHash $found[0].FullName -Algorithm SHA256).Hash.ToLower()
     if ($Pin) {

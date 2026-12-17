@@ -22,7 +22,6 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -72,26 +71,14 @@ fn last_error() -> Error {
     Error::Io(io::Error::last_os_error())
 }
 
-/// SHA-256, used to pin the exact PawnIO module Glint was reviewed with.
-pub fn sha256(data: &[u8]) -> Result<[u8; 32]> {
-    let mut out = [0u8; 32];
-    let len = u32::try_from(data.len()).map_err(|_| Error::protocol("input too large"))?;
-    // SAFETY: input and output buffers are valid for the given lengths.
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, data.as_ptr(), len, out.as_mut_ptr(), 32) };
-    if status != 0 {
-        return Err(Error::protocol(format!("BCryptHash failed ({status:#x})")));
-    }
-    Ok(out)
-}
-
 /// An open PawnIO handle with one loaded module.
-pub struct PawnIo {
+pub(crate) struct PawnIo {
     device: Handle,
 }
 
 impl PawnIo {
     /// Opens the driver and loads `module` into a fresh sandbox.
-    pub fn open(module: &[u8]) -> Result<Self> {
+    pub(crate) fn open(module: &[u8]) -> Result<Self> {
         let path = wide(DEVICE_PATH);
         // SAFETY: `path` is NUL-terminated and outlives the call.
         let h = unsafe {
@@ -106,7 +93,7 @@ impl PawnIo {
             )
         };
         if h == INVALID_HANDLE_VALUE {
-            // SAFETY: trivially safe.
+            // SAFETY: no arguments; reads the calling thread's last error.
             return Err(match unsafe { GetLastError() } {
                 ERROR_FILE_NOT_FOUND => Error::Unsupported("the PawnIO driver is not installed".into()),
                 ERROR_ACCESS_DENIED => Error::Unsupported("PawnIO requires administrator rights".into()),
@@ -121,21 +108,21 @@ impl PawnIo {
     }
 
     /// Driver version as `(major << 16) | (minor << 8) | patch`.
-    pub fn version(&self) -> Result<u32> {
+    pub(crate) fn version(&self) -> Result<u32> {
         let mut v = 0u32;
         self.ioctl(IOCTL_VERSION, null(), 0, (&mut v as *mut u32).cast(), 4)?;
         Ok(v)
     }
 
     /// Calls a module function with `input` cells, filling `output` cells.
-    pub fn execute(&self, name: &str, input: &[u64], output: &mut [u64]) -> Result<()> {
+    pub(crate) fn execute(&self, name: &str, input: &[u64], output: &mut [u64]) -> Result<()> {
         if name.len() >= NAME_LEN {
             return Err(Error::protocol("function name too long"));
         }
-        let mut buf = [0u8; NAME_LEN + 9 * 8];
         if input.len() > 9 {
             return Err(Error::protocol("too many arguments"));
         }
+        let mut buf = [0u8; NAME_LEN + 9 * 8];
         buf[..name.len()].copy_from_slice(name.as_bytes());
         for (i, v) in input.iter().enumerate() {
             buf[NAME_LEN + i * 8..NAME_LEN + i * 8 + 8].copy_from_slice(&v.to_le_bytes());
@@ -320,11 +307,5 @@ mod tests {
         assert_eq!((cells[0] >> 8) & 0xFF, 1);
         assert_eq!(cells[4] & 0xFF, 32, "byte 32 of the stream is the last data byte");
         assert_eq!(pack_block(&[0xAB]), [0xAB01, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn sha256_known_vector() {
-        let h = sha256(b"abc").unwrap();
-        assert_eq!(h[..4], [0xba, 0x78, 0x16, 0xbf]);
     }
 }

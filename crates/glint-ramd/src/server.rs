@@ -39,6 +39,9 @@ use crate::sys::{wide, Handle};
 /// data and attributes (for message mode), no instance creation.
 const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;IU)";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
+/// A client that connects but does not complete the handshake within this
+/// time is disconnected, so it cannot hold the only pipe instance.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Serves clients until `stop` is signalled. `on_wake` runs before each request
 /// (used to forward power events).
@@ -76,10 +79,13 @@ fn session<B: Smbus>(io: &Io, ram: &mut Ram<B>, on_wake: &mut impl FnMut(&mut Ra
     let mut reply = [0u8; 64];
     let mut greeted = false;
     loop {
-        let n = match io.read(&mut req) {
+        // Glint itself stays connected and silent while the lighting is
+        // static, so only a client that never says hello is timed out.
+        let timeout = (!greeted).then_some(HELLO_TIMEOUT);
+        let n = match io.read(&mut req, timeout) {
             Ok(Some(n)) => n,
             Ok(None) => return true,
-            Err(_) => return false, // client left or sent an oversized message
+            Err(_) => return false, // client left, never said hello, or oversized message
         };
         on_wake(ram);
         let len = match Request::decode(&req[..n]) {
@@ -162,7 +168,7 @@ impl Io {
         let mut ov = self.overlapped();
         // SAFETY: `ov` outlives the operation (completed or cancelled in `wait`).
         if unsafe { ConnectNamedPipe(self.pipe, &mut ov) } == 0 {
-            // SAFETY: trivially safe.
+            // SAFETY: no arguments; reads the calling thread's last error.
             match unsafe { GetLastError() } {
                 ERROR_PIPE_CONNECTED => return Ok(true),
                 ERROR_IO_PENDING => {}
@@ -172,15 +178,16 @@ impl Io {
         Ok(self.wait(&ov, None)?.is_some())
     }
 
-    fn read(&self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+    /// A timeout is an error (`TimedOut`).
+    fn read(&self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
         let mut ov = self.overlapped();
         // SAFETY: `buf` and `ov` outlive the operation.
         let ok = unsafe { ReadFile(self.pipe, buf.as_mut_ptr(), buf.len() as u32, null_mut(), &mut ov) };
-        // SAFETY: trivially safe.
+        // SAFETY: no arguments; reads the calling thread's last error.
         if ok == 0 && unsafe { GetLastError() } != ERROR_IO_PENDING {
             return Err(io::Error::last_os_error());
         }
-        self.wait(&ov, None)
+        self.wait(&ov, timeout)
     }
 
     /// `Ok(false)`: stop requested.
@@ -188,7 +195,7 @@ impl Io {
         let mut ov = self.overlapped();
         // SAFETY: `data` and `ov` outlive the operation.
         let ok = unsafe { WriteFile(self.pipe, data.as_ptr(), data.len() as u32, null_mut(), &mut ov) };
-        // SAFETY: trivially safe.
+        // SAFETY: no arguments; reads the calling thread's last error.
         if ok == 0 && unsafe { GetLastError() } != ERROR_IO_PENDING {
             return Err(io::Error::last_os_error());
         }
@@ -227,7 +234,7 @@ impl Io {
         }
         // SAFETY: the operation completed.
         if unsafe { GetOverlappedResult(self.pipe, ov, &mut n, 0) } == 0 {
-            // SAFETY: trivially safe.
+            // SAFETY: no arguments; reads the calling thread's last error.
             let e = unsafe { GetLastError() };
             if e == ERROR_MORE_DATA {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "oversized request"));

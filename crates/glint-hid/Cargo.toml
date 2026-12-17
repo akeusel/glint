@@ -21,5 +21,8 @@ features = [
     "Win32_System_Threading",
 ]
 
+[features]
+mock = []
+
 [lints]
 workspace = true

@@ -6,6 +6,8 @@
 //! * [`Effect`] – pure, allocation-free renderers that fill a color buffer.
 //! * [`Scene`] – global effect + per-device/per-zone overrides + white balance.
 //! * [`FrameCache`] – change tracking so drivers only send what changed.
+//! * [`app`] – shared application logic; [`i18n`] – UI strings; [`ram_proto`] – the
+//!   wire protocol between the app and the RAM service.
 //!
 //! This crate contains no I/O and no `unsafe`.
 

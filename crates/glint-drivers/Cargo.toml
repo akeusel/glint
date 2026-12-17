@@ -21,5 +21,8 @@ features = [
     "Win32_System_Threading",
 ]
 
+[dev-dependencies]
+glint-hid = { workspace = true, features = ["mock"] }
+
 [lints]
 workspace = true

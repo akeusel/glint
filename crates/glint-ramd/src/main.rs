@@ -4,18 +4,13 @@
 //! PawnIO driver), drives Corsair DDR5 lighting, and exposes a tiny local pipe
 //! to the unprivileged app. See `glint_smbus::policy` for what it may touch.
 //!
-//! ```text
-//! glint-ramd          run as the GlintRam service (started by Windows)
-//! glint-ramd probe    read-only diagnostics: driver, chipset, slots, controllers
-//! glint-ramd info     probe + read each controller's info block
-//! glint-ramd test     cycle colors, then a half/half LED-order pattern
-//! glint-ramd run      run the pipe server in this console (debugging)
-//! ```
-//! Every command needs administrator rights. `test` and `run` need the bus to
-//! themselves: stop the service first.
+//! With no argument it runs as the GlintRam service; the console commands
+//! (all need administrator rights) are listed in `cli::HELP`.
 
+#[cfg(any(windows, test))]
 #[macro_use]
 mod log;
+#[cfg(any(windows, test))]
 mod ram;
 
 #[cfg(windows)]
@@ -31,7 +26,7 @@ mod sys;
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("glint-ramd ne fonctionne que sous Windows.");
+    eprintln!("glint-ramd only runs on Windows.");
 }
 
 #[cfg(windows)]

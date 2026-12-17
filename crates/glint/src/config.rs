@@ -117,14 +117,18 @@ impl Config {
         toml::to_string_pretty(&tidy).unwrap_or_default()
     }
 
-    /// Atomic save: write a temp file, then rename over the old one.
+    /// Atomic save: write a temp file, then rename over the old one. The temp
+    /// name includes the process id so the tray and the settings window never
+    /// write the same temp file.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("toml.tmp");
+        let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
         fs::write(&tmp, format!("{HEADER}\n{}", self.to_toml()))?;
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path).inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
     }
 
     /// Brings a parsed config into range: the file is hand-editable and the

@@ -25,6 +25,7 @@ function Running { @(Get-Process glint -ErrorAction SilentlyContinue | Where-Obj
 Install
 Check (Test-Path "$dir\glint.exe") 'glint.exe installed'
 Check (Test-Path "$dir\uninstall.exe") 'uninstall.exe installed'
+Check (Test-Path "$dir\THIRD_PARTY_NOTICES.txt") 'third-party notices installed'
 $entry = Get-ItemProperty $key
 Check ($entry.DisplayName -eq 'Glint') 'Installed apps: name'
 Check ($entry.Publisher -eq 'Glint') 'Installed apps: publisher'

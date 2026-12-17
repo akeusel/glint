@@ -14,17 +14,24 @@ crates/
   glint-build     build-time only: icon, VERSIONINFO and manifest for every exe
 ```
 
-Dependencies only point down: `glint → glint-drivers → glint-hid → glint-core`.
+Dependencies only point down:
+
+- app: `glint → glint-drivers → glint-hid → glint-core`
+- RAM service: `glint-ramd → glint-smbus → glint-core`, plus `glint-win`
+- installer and uninstaller: `glint-setup`, `glint-uninstall → glint-win → glint-core`
+
+`glint-smbus` is linked by the RAM service only.
 
 ## Processes
 
-One exe, three modes:
+`glint.exe` runs in three modes; the RAM service is a separate exe:
 
-| Mode | Lifetime | Role |
+| Process | Lifetime | Role |
 |---|---|---|
-| `glint` | always on | Tray icon + engine thread. **Only owner of the hardware and only writer of `config.toml`.** |
+| `glint` | always on | Tray icon + engine thread. **Only owner of the USB devices and only writer of `config.toml`.** |
 | `glint settings` | while the window is open | Slint UI. Edits a `Config` and sends it to the tray. |
 | `glint <command>` | one shot | CLI (diagnostics, `quit` for the updater). |
+| `glint-ramd` (service `GlintRam`) | always on, optional | Owns the SMBus; serves the tray's RAM colors over a local pipe. |
 
 The settings window lives in its own process so that the UI toolkit, its fonts
 and its renderer only exist while it is open. Closing it gives all of that

@@ -1,6 +1,6 @@
 //! Opening the SMBus, with every precondition checked first.
 
-use glint_smbus::pawnio::{sha256, I801};
+use glint_smbus::pawnio::I801;
 use glint_smbus::{smbios, Error, Result};
 
 /// The PawnIO `SmbusI801` module, shipped next to the executable.
@@ -11,15 +11,11 @@ const MODULE_SHA256: &str = include_str!("../../../third_party/pawnio/SmbusI801.
 
 const INTEL: u16 = 0x8086;
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Reads the module and checks it against the pinned hash.
 pub fn load_module() -> Result<Vec<u8>> {
     let path = std::env::current_exe()?.with_file_name(MODULE_FILE);
     let blob = std::fs::read(&path).map_err(|e| Error::Unsupported(format!("{}: {e}", path.display())))?;
-    let digest = hex(&sha256(&blob)?);
+    let digest = glint_win::hex(&glint_win::sha256(&blob)?);
     if !MODULE_SHA256.trim().eq_ignore_ascii_case(&digest) {
         return Err(Error::Forbidden(format!("{MODULE_FILE} has an unexpected SHA-256 ({digest})")));
     }

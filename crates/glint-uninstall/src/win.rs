@@ -19,8 +19,6 @@ use windows_sys::Win32::UI::Controls::{
     TDF_ALLOW_DIALOG_CANCELLATION, TDF_VERIFICATION_FLAG_CHECKED,
 };
 
-/// Argument of the elevated helper that removes the RAM service.
-pub const REMOVE_SERVICE_FLAG: &str = "--remove-ram-service";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ID_UNINSTALL: i32 = 100;
 

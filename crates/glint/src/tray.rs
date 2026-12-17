@@ -25,75 +25,25 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TrackPopupMenu, TranslateMessage, HICON,
-    HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-    WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW,
+    GetCursorPos, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage, DBT_DEVNODES_CHANGED, HICON, MSG,
+    PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU,
+    WM_COPYDATA, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONUP, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::config::Config;
 use crate::engine::{Command, EngineHandle};
 use crate::ipc::{self, DeviceInfo, Inventory};
-use crate::{icon, sys};
+use crate::menu::{self, id, PRESETS};
+use crate::{icon, settings, sys};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DEVICES_CHANGED: u32 = WM_APP + 2;
 const TRAY_ID: u32 = 1;
 const SAVE_TIMER: usize = 1;
 const SAVE_DELAY_MS: u32 = 400;
-const WM_TIMER: u32 = 0x0113;
-const WM_COPYDATA: u32 = 0x004A;
-const WM_POWERBROADCAST: u32 = 0x0218;
-const PBT_APMSUSPEND: u32 = 0x0004;
-const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
-const WM_DEVICECHANGE: u32 = 0x0219;
-const DBT_DEVNODES_CHANGED: u32 = 0x0007;
-
-mod id {
-    pub const SETTINGS: u32 = 1;
-    pub const LIGHTING: u32 = 2;
-    pub const SOLID: u32 = 3;
-    pub const BREATHING: u32 = 4;
-    pub const SPECTRUM: u32 = 5;
-    pub const WAVE: u32 = 6;
-    pub const QUIT: u32 = 7;
-    /// `COLOR + i`: preset `i`.
-    pub const COLOR: u32 = 100;
-}
-
-pub struct Preset {
-    pub en: &'static str,
-    pub fr: &'static str,
-    pub rgb: u32,
-}
-
-impl Preset {
-    pub fn name(&self, lang: Lang) -> &'static str {
-        lang.tr(self.en, self.fr)
-    }
-
-    pub fn color(&self) -> Rgb {
-        Rgb::from_u32(self.rgb)
-    }
-}
-
-const fn preset(en: &'static str, fr: &'static str, rgb: u32) -> Preset {
-    Preset { en, fr, rgb }
-}
-
-pub const PRESETS: &[Preset] = &[
-    preset("White", "Blanc", 0xFFFFFF),
-    preset("Warm white", "Blanc chaud", 0xFFC08A),
-    preset("Red", "Rouge", 0xFF0000),
-    preset("Orange", "Orange", 0xFF4000),
-    preset("Yellow", "Jaune", 0xFFB000),
-    preset("Green", "Vert", 0x00FF00),
-    preset("Cyan", "Cyan", 0x00FFFF),
-    preset("Blue", "Bleu", 0x0000FF),
-    preset("Purple", "Violet", 0x8000FF),
-    preset("Pink", "Rose", 0xFF0080),
-];
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static OPEN_SETTINGS: AtomicU32 = AtomicU32::new(0);
@@ -118,6 +68,12 @@ struct App {
     board: Option<String>,
     icon: HICON,
     icon_style: icon::Style,
+    /// Tooltip currently shown by the shell.
+    shown_tip: String,
+    /// config.toml was unreadable at startup: never overwrite it until it loads again.
+    config_invalid: bool,
+    /// A debounced save is scheduled (SAVE_TIMER).
+    save_pending: bool,
     /// Last color picked, reused by "Solid color" and "Breathing".
     last_color: Rgb,
     /// The effect the Lighting toggle turns back on.
@@ -247,6 +203,9 @@ pub fn run() -> ExitCode {
             board,
             icon,
             icon_style,
+            shown_tip: String::new(),
+            config_invalid: config_error.is_some(),
+            save_pending: false,
             last_color,
             devices,
             resume,
@@ -283,7 +242,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_DEVICES_CHANGED => {
-            with_app(|a| a.update_tip());
+            with_app(|a| a.refresh_icon());
             0
         }
         WM_TIMER if wp == SAVE_TIMER => {
@@ -356,7 +315,7 @@ fn send(cmd: Command) {
 }
 
 fn show_menu(hwnd: HWND) {
-    let Some(menu) = with_app(|a| a.build_menu()) else { return };
+    let Some(menu) = with_app(|a| menu::build(&a.config.effect, a.lang)) else { return };
     // SAFETY: `menu` is a valid popup menu owned here; destroyed after use.
     let cmd = unsafe {
         let mut pt = POINT { x: 0, y: 0 };
@@ -380,46 +339,32 @@ fn quit(hwnd: HWND) {
     if let Some(mut child) = app.settings.take() {
         let _ = child.kill();
     }
+    if app.save_pending {
+        app.save(); // a debounced save must not be lost
+    }
     app.remove_icon();
     app.engine.shutdown(); // hands lighting back to the firmware
-                           // SAFETY: our window, destroyed once.
+                           // SAFETY: our window and its timer, destroyed once.
     unsafe {
+        KillTimer(hwnd, SAVE_TIMER);
         DestroyIcon(app.icon);
         DestroyWindow(hwnd);
     }
 }
 
-pub fn effect_label(e: &Effect, lang: Lang) -> String {
-    match e {
-        Effect::Off => lang.tr("Off", "Éteint").into(),
-        Effect::Static { color } => PRESETS
-            .iter()
-            .find(|p| p.color() == *color)
-            .map_or_else(|| format!("{} {color}", lang.tr("Color", "Couleur")), |p| p.name(lang).to_owned()),
-        Effect::Breathing { .. } => lang.tr("Breathing", "Respiration").into(),
-        Effect::Spectrum { .. } => lang.tr("Spectrum", "Spectre").into(),
-        Effect::Wave { .. } => lang.tr("Rainbow wave", "Vague arc-en-ciel").into(),
-    }
-}
-
-/// `AppendMenuW` wrapper.
-///
-/// # Safety
-/// `menu` must be a valid menu handle.
-unsafe fn append(menu: HMENU, flags: u32, id: usize, text: &str) {
-    let text = sys::wide(text);
-    unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) };
-}
-
-fn checked(on: bool) -> u32 {
-    if on {
-        MF_CHECKED
-    } else {
-        0
-    }
-}
-
 impl App {
+    fn tip(&self) -> String {
+        let devices = self.devices.lock().map(|s| s.len()).unwrap_or(0);
+        format!(
+            "Glint – {} · {devices} {}",
+            menu::effect_label(&self.config.effect, self.lang),
+            self.lang.tr(
+                if devices == 1 { "device" } else { "devices" },
+                if devices > 1 { "appareils" } else { "appareil" }
+            )
+        )
+    }
+
     fn notify_data(&self) -> NOTIFYICONDATAW {
         // SAFETY: plain C struct, all-zero is a valid initial state.
         let mut d: NOTIFYICONDATAW = unsafe { zeroed() };
@@ -429,29 +374,15 @@ impl App {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icon;
-        let devices = self.devices.lock().map(|s| s.len()).unwrap_or(0);
-        let tip = format!(
-            "Glint – {} · {devices} {}",
-            effect_label(&self.config.effect, self.lang),
-            self.lang.tr(
-                if devices == 1 { "device" } else { "devices" },
-                if devices > 1 { "appareils" } else { "appareil" }
-            )
-        );
-        sys::copy_wide(&mut d.szTip, &tip);
+        sys::copy_wide(&mut d.szTip, &self.shown_tip);
         d
     }
 
-    fn add_icon(&self) {
+    fn add_icon(&mut self) {
+        self.shown_tip = self.tip();
         let d = self.notify_data();
         // SAFETY: `d` is fully initialised.
         unsafe { Shell_NotifyIconW(NIM_ADD, &d) };
-    }
-
-    fn update_tip(&self) {
-        let d = self.notify_data();
-        // SAFETY: as above.
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
 
     fn remove_icon(&self) {
@@ -460,16 +391,28 @@ impl App {
         unsafe { Shell_NotifyIconW(NIM_DELETE, &d) };
     }
 
+    /// Brings the shell's icon and tooltip up to date; does nothing when
+    /// neither changed (a slider drag sends dozens of configs per second).
     fn refresh_icon(&mut self) {
         let style = icon::Style::for_effect(&self.config.effect);
-        if style == self.icon_style {
-            self.update_tip();
-            return;
+        let mut old = null_mut();
+        if style != self.icon_style || self.icon.is_null() {
+            let new = icon::create(style);
+            if new.is_null() {
+                log!("cannot create the tray icon; keeping the previous one");
+            } else {
+                old = std::mem::replace(&mut self.icon, new);
+                self.icon_style = style;
+                self.shown_tip.clear(); // force the update below
+            }
         }
-        self.icon_style = style;
-        let old = self.icon;
-        self.icon = icon::create(style);
-        self.update_tip();
+        let tip = self.tip();
+        if tip != self.shown_tip {
+            self.shown_tip = tip;
+            let d = self.notify_data();
+            // SAFETY: `d` is fully initialised.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+        }
         if !old.is_null() {
             // SAFETY: the shell now holds the new icon; the old one is unused.
             unsafe { DestroyIcon(old) };
@@ -486,16 +429,36 @@ impl App {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
 
-    /// Starts the settings window. If one is already open, the new process
-    /// focuses it and exits (see `settings::run`).
+    /// Starts the settings window, or focuses it if the one we started is
+    /// still running.
     fn open_settings(&mut self) {
+        if let Some(child) = &mut self.settings {
+            if matches!(child.try_wait(), Ok(None)) {
+                settings::focus_existing();
+                return;
+            }
+        }
         match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("settings").spawn()) {
             Ok(child) => self.settings = Some(child),
             Err(e) => log!("cannot open the settings window: {e}"),
         }
     }
 
-    fn save(&self) {
+    /// Writes `config.toml`, unless it is unreadable: a file the user broke by
+    /// hand is never replaced by the in-memory config (until it loads again).
+    fn save(&mut self) {
+        if self.save_pending {
+            self.save_pending = false;
+            // SAFETY: our own window and timer.
+            unsafe { KillTimer(self.hwnd, SAVE_TIMER) };
+        }
+        if self.config_invalid {
+            if Config::load(&self.path).is_err() {
+                log!("not saving: {} is invalid and left untouched", self.path.display());
+                return;
+            }
+            self.config_invalid = false;
+        }
         if let Err(e) = self.config.save(&self.path) {
             log!("cannot save {}: {e}", self.path.display());
         }
@@ -511,14 +474,20 @@ impl App {
     /// Applies a config sent by the settings window. Saving is debounced: a
     /// slider drag sends dozens of configs per second.
     fn apply_config(&mut self, new: Config) {
+        if new == self.config {
+            return;
+        }
         if new.fps != self.config.fps {
             self.engine.send(Command::SetFps(new.fps));
         }
-        self.engine.send(Command::Reconfigure(new.driver_config(self.board.clone())));
+        if new.gigabyte != self.config.gigabyte {
+            self.engine.send(Command::Reconfigure(new.driver_config(self.board.clone())));
+        }
         self.remember(&new.effect);
         self.lang = sys::lang(new.language);
         self.config = new;
         self.engine.send(Command::SetScene(self.config.scene()));
+        self.save_pending = true;
         // SAFETY: our own window; re-arming an existing timer just resets it.
         unsafe { SetTimer(self.hwnd, SAVE_TIMER, SAVE_DELAY_MS, None) };
         self.refresh_icon();
@@ -545,50 +514,11 @@ impl App {
         let l = self.lang;
         (
             l.tr("Invalid configuration", "Configuration invalide"),
-            l.tr("Defaults are in use.", "Valeurs par défaut utilisées."),
+            l.tr(
+                "Defaults are in use; the file is left untouched.",
+                "Valeurs par défaut utilisées ; le fichier n'est pas modifié.",
+            ),
         )
-    }
-
-    /// The quick menu: everything else lives in the settings window.
-    fn build_menu(&self) -> HMENU {
-        let e = &self.config.effect;
-        let l = self.lang;
-        // SAFETY: every handle comes from CreatePopupMenu; submenus are owned
-        // by their parent and destroyed with it.
-        unsafe {
-            let menu = CreatePopupMenu();
-            append(menu, MF_STRING, id::SETTINGS as usize, l.tr("Open Glint…", "Ouvrir Glint…"));
-            SetMenuDefaultItem(menu, id::SETTINGS, 0);
-            append(menu, MF_SEPARATOR, 0, "");
-
-            let on = *e != Effect::Off;
-            append(menu, MF_STRING | checked(on), id::LIGHTING as usize, l.tr("Lighting", "Éclairage"));
-
-            let effects = CreatePopupMenu();
-            let items = [
-                (matches!(e, Effect::Static { .. }), id::SOLID, l.tr("Solid color", "Couleur fixe")),
-                (matches!(e, Effect::Breathing { .. }), id::BREATHING, l.tr("Breathing", "Respiration")),
-                (matches!(e, Effect::Spectrum { .. }), id::SPECTRUM, l.tr("Spectrum", "Spectre")),
-                (matches!(e, Effect::Wave { .. }), id::WAVE, l.tr("Rainbow wave", "Vague arc-en-ciel")),
-            ];
-            for (current, cmd, text) in items {
-                append(effects, MF_STRING | checked(current), cmd as usize, text);
-            }
-            append(menu, MF_POPUP, effects as usize, l.tr("Effect", "Effet"));
-
-            let colors = CreatePopupMenu();
-            for (i, p) in PRESETS.iter().enumerate() {
-                let current = on && e.color() == Some(p.color());
-                append(colors, MF_STRING | checked(current), (id::COLOR + i as u32) as usize, p.name(l));
-            }
-            append(colors, MF_SEPARATOR, 0, "");
-            append(colors, MF_STRING, id::SETTINGS as usize, l.tr("More colors…", "Plus de couleurs…"));
-            append(menu, MF_POPUP, colors as usize, l.tr("Color", "Couleur"));
-
-            append(menu, MF_SEPARATOR, 0, "");
-            append(menu, MF_STRING, id::QUIT as usize, l.tr("Quit", "Quitter"));
-            menu
-        }
     }
 
     fn on_command(&mut self, cmd: u32) -> Action {

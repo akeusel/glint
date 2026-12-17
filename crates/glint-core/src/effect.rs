@@ -7,10 +7,10 @@ use crate::{Led, Rgb};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
 pub enum Effect {
-    /// All LEDs off.
     Off,
-    /// One fixed color.
-    Static { color: Rgb },
+    Static {
+        color: Rgb,
+    },
     /// Smooth fade in/out of one color.
     Breathing {
         color: Rgb,

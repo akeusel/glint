@@ -8,7 +8,7 @@ use glint_core::i18n::Lang;
 use glint_win::Paths;
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use crate::install::{self, version_key, Options, VERSION};
+use crate::install::{self, version_key, Options, Step, VERSION};
 use crate::payload;
 
 slint::include_modules!();
@@ -31,8 +31,9 @@ pub fn run(dry_run: bool) -> ExitCode {
     ui.set_update(installed.as_deref().is_some_and(|v| version_key(v) < version_key(VERSION)));
     ui.set_version_line(version_line(installed.as_deref(), l).into());
     ui.set_autostart(installed.is_none() || glint_win::autostart_enabled());
-    ui.set_pawnio(glint_win::pawnio_installed());
-    ui.set_ram(ram_installed);
+    let pawnio = glint_win::pawnio_installed();
+    ui.set_pawnio(pawnio);
+    ui.set_ram(ram_installed && pawnio);
 
     if !payload::present() && !dry_run {
         problem(
@@ -63,21 +64,20 @@ pub fn run(dry_run: bool) -> ExitCode {
         std::thread::spawn(move || {
             let report = {
                 let weak = weak.clone();
-                move |fraction: f32, text: String| {
+                move |step: Step| {
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
-                            ui.set_progress(fraction);
-                            if !text.is_empty() {
-                                ui.set_step(text.into());
-                            }
+                            ui.set_progress(step.fraction());
+                            ui.set_step(step.text(l).into());
                         }
                     });
                 }
             };
-            let result = if dry_run { rehearse(l, &report) } else { install::run(opts, l, &report) };
+            let result = if dry_run { rehearse(&report) } else { install::run(opts, l, &report) };
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else { return };
+                ui.set_progress(1.0);
                 match result {
                     Ok(outcome) => {
                         let title = if ui.get_update() {
@@ -109,16 +109,24 @@ pub fn run(dry_run: bool) -> ExitCode {
     let timer = pawnio_timer.clone();
     ui.on_install_pawnio(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let winget =
-            Command::new("winget").args(["install", "--id", "namazso.PawnIO", "--exact", "--source", "winget"]).spawn();
-        if winget.is_err() {
+        if ui.get_pawnio_pending() {
+            return; // winget is already running
+        }
+        // By full path: a bare "winget" would be looked up next to this exe
+        // first, in the Downloads folder.
+        let winget = glint_win::Paths::winget().map(|exe| {
+            Command::new(exe).args(["install", "--id", "namazso.PawnIO", "--exact", "--source", "winget"]).spawn()
+        });
+        if !matches!(winget, Some(Ok(_))) {
             open_url("https://pawnio.eu");
         }
         ui.set_pawnio_pending(true);
         let weak = ui.as_weak();
+        let poll = timer.clone();
         timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
-            if let Some(ui) = weak.upgrade() {
-                if !ui.get_pawnio() && glint_win::pawnio_installed() {
+            if glint_win::pawnio_installed() {
+                poll.stop();
+                if let Some(ui) = weak.upgrade() {
                     ui.set_pawnio(true);
                     ui.set_pawnio_pending(false);
                     ui.set_ram(true);
@@ -140,7 +148,7 @@ pub fn run(dry_run: bool) -> ExitCode {
 
     let weak = ui.as_weak();
     ui.on_open_glint(move || {
-        if let Some(dir) = &Paths::resolve().install {
+        if let (false, Some(dir)) = (dry_run, &Paths::resolve().install) {
             let _ = Command::new(dir.join("glint.exe")).arg("settings").spawn();
         }
         if let Some(ui) = weak.upgrade() {
@@ -155,9 +163,7 @@ pub fn run(dry_run: bool) -> ExitCode {
         }
     });
 
-    let res = ui.run();
-    drop(pawnio_timer);
-    if res.is_ok() {
+    if ui.run().is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -186,16 +192,9 @@ fn version_line(installed: Option<&str>, l: Lang) -> String {
 }
 
 /// `--dry-run`: walks through the screens without changing anything.
-fn rehearse(l: Lang, progress: &dyn Fn(f32, String)) -> Result<install::Outcome, String> {
-    let steps = [
-        (0.08, l.tr("Closing Glint…", "Fermeture de Glint…")),
-        (0.25, l.tr("Copying files…", "Copie des fichiers…")),
-        (0.55, l.tr("Adding Glint to the Start menu…", "Ajout au menu Démarrer…")),
-        (0.92, l.tr("Starting Glint…", "Démarrage de Glint…")),
-        (1.0, ""),
-    ];
-    for (fraction, text) in steps {
-        progress(fraction, text.into());
+fn rehearse(progress: &dyn Fn(Step)) -> Result<install::Outcome, String> {
+    for step in Step::ALWAYS {
+        progress(step);
         std::thread::sleep(Duration::from_millis(700));
     }
     Ok(install::Outcome { note: None })

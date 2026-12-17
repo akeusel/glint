@@ -247,13 +247,17 @@ impl<H: Hid> Device for Hidpp<H> {
     }
 
     fn release(&mut self) -> Result<()> {
-        if let Backend::ColorLed { fi, .. } = self.backend {
-            self.call(fi, 8, &[0x00, 0x00])?;
-        }
-        if let Some(fi) = self.onboard_fi {
-            self.call(fi, 1, &[ONBOARD_MODE_DEVICE])?;
-        }
-        Ok(())
+        let first = if let Backend::ColorLed { fi, .. } = self.backend {
+            self.call(fi, 8, &[0x00, 0x00]).map(drop)
+        } else {
+            Ok(())
+        };
+        // Restore onboard mode even if the first step failed.
+        let second = match self.onboard_fi {
+            Some(fi) => self.call(fi, 1, &[ONBOARD_MODE_DEVICE]).map(drop),
+            None => Ok(()),
+        };
+        first.and(second)
     }
 }
 

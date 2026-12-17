@@ -32,12 +32,12 @@ fn main() -> std::process::ExitCode {
     let has = |flag: &str| args.iter().any(|a| a.eq_ignore_ascii_case(flag));
     let opts = Options { quiet: has("/quiet") || has("--quiet"), purge: has("/purge") || has("--purge") };
 
-    if has(win::REMOVE_SERVICE_FLAG) {
+    if has(glint_win::REMOVE_RAM_SERVICE_FLAG) {
         // Elevated helper: only removes the RAM service, takes no path.
         return if glint_win::remove_ram_service() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     if !has(STAGE2_FLAG) {
-        if let Some(code) = relaunch_from_temp(&args) {
+        if let Some(code) = relaunch_from_temp(&args, opts.quiet) {
             return code;
         }
     }
@@ -55,18 +55,26 @@ struct Options {
 }
 
 /// Copies this exe to `%TEMP%` and runs the copy. `None`: run in place.
+/// In quiet mode, waits for the copy and returns its exit code, so that a
+/// script calling `uninstall.exe /quiet` knows when and how it ended.
 #[cfg(windows)]
-fn relaunch_from_temp(args: &[String]) -> Option<std::process::ExitCode> {
+fn relaunch_from_temp(args: &[String], wait: bool) -> Option<std::process::ExitCode> {
+    use std::process::ExitCode;
     let me = std::env::current_exe().ok()?;
     let dir = win::private_temp_dir()?;
     let copy = dir.join("uninstall.exe");
-    let spawned = std::fs::copy(&me, &copy).is_ok()
-        && std::process::Command::new(&copy).args(args).arg(STAGE2_FLAG).spawn().is_ok();
-    if spawned {
-        return Some(std::process::ExitCode::SUCCESS);
+    let child = std::fs::copy(&me, &copy)
+        .ok()
+        .and_then(|_| std::process::Command::new(&copy).args(args).arg(STAGE2_FLAG).spawn().ok());
+    let Some(mut child) = child else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    };
+    if !wait {
+        return Some(ExitCode::SUCCESS);
     }
-    let _ = std::fs::remove_dir_all(&dir);
-    None
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+    Some(ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }
 
 #[cfg(windows)]
@@ -89,7 +97,7 @@ fn run(opts: Options) -> std::process::ExitCode {
 
     let mut problems = Vec::new();
     glint_win::stop_glint(paths.install.as_deref());
-    if service && glint_win::run_elevated(win::REMOVE_SERVICE_FLAG) != glint_win::Elevated::Exited(0) {
+    if service && glint_win::run_elevated(glint_win::REMOVE_RAM_SERVICE_FLAG) != glint_win::Elevated::Exited(0) {
         problems.push(l.tr(
             "The RAM service was not removed (administrator rights were declined).",
             "Le service RAM n'a pas été retiré (droits administrateur refusés).",

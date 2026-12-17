@@ -41,7 +41,7 @@ const EFFECT_STATIC: u8 = 0x01;
 
 /// One non-addressable LED driven through an effect register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OnboardLed {
+pub(crate) struct OnboardLed {
     pub name: &'static str,
     /// LED index 0..=7 → register `0x20 + index`, zone bit `1 << index`.
     pub index: u8,
@@ -52,7 +52,7 @@ const fn led(name: &'static str, index: u8) -> OnboardLed {
 }
 
 /// Board-specific onboard LEDs (from the board name in SMBIOS).
-pub fn onboard_layout(board: Option<&str>) -> &'static [OnboardLed] {
+pub(crate) fn onboard_layout(board: Option<&str>) -> &'static [OnboardLed] {
     const Z790_AORUS_PRO_X: &[OnboardLed] = &[led("I/O shield", 0), led("I/O shield (lower)", 3), led("LED_C", 4)];
     const GENERIC: &[OnboardLed] =
         &[led("LED 1", 0), led("LED 2", 1), led("LED 3", 2), led("LED 4", 3), led("LED 5", 4), led("LED 8", 7)];
@@ -65,7 +65,7 @@ pub fn onboard_layout(board: Option<&str>) -> &'static [OnboardLed] {
 
 /// Where each color channel goes inside a 3-byte LED slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ByteOrder {
+pub(crate) struct ByteOrder {
     r: usize,
     g: usize,
     b: usize,
@@ -90,34 +90,14 @@ impl ByteOrder {
     }
 }
 
-/// Controller identity read at startup (command 0x60).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ControllerInfo {
-    pub product: String,
-    pub firmware: [u8; 4],
-    pub chip_id: u32,
-    pub strip_order: [ByteOrder; 2],
-}
-
-impl ControllerInfo {
-    const UNKNOWN: ControllerInfo =
-        ControllerInfo { product: String::new(), firmware: [0; 4], chip_id: 0, strip_order: [ByteOrder::GRB; 2] };
-
-    pub fn parse(buf: &[u8]) -> Result<Self> {
-        if buf.len() < PACKET_LEN || buf[0] != REPORT_ID {
-            return Err(Error::protocol("Fusion2: malformed info report"));
-        }
-        let u32_at = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
-        let name = &buf[12..40];
-        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-        let order = |o| ByteOrder::from_calibration(u32_at(o)).unwrap_or(ByteOrder::GRB);
-        Ok(Self {
-            product: String::from_utf8_lossy(&name[..end]).trim().to_owned(),
-            firmware: [buf[4], buf[5], buf[6], buf[7]],
-            chip_id: u32_at(56),
-            strip_order: [order(44), order(48)],
-        })
+/// Reads the per-header color byte orders from the info report (command 0x60).
+fn parse_strip_orders(buf: &[u8]) -> Result<[ByteOrder; 2]> {
+    if buf.len() < PACKET_LEN || buf[0] != REPORT_ID {
+        return Err(Error::protocol("Fusion2: malformed info report"));
     }
+    let u32_at = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
+    let order = |o| ByteOrder::from_calibration(u32_at(o)).unwrap_or(ByteOrder::GRB);
+    Ok([order(44), order(48)])
 }
 
 /// Encodes a strip length into the controller's size classes.
@@ -133,8 +113,7 @@ fn led_count_class(n: usize) -> u8 {
 
 pub struct Fusion2<H: Hid> {
     hid: H,
-    name: String,
-    info: ControllerInfo,
+    strip_order: [ByteOrder; 2],
     zones: Vec<Zone>,
     strips: [usize; 2],
     onboard: &'static [OnboardLed],
@@ -144,12 +123,11 @@ pub struct Fusion2<H: Hid> {
 
 impl<H: Hid> Fusion2<H> {
     /// Takes control of the controller. `strip_leds` = LEDs on D_LED1 / D_LED2.
-    pub fn open(hid: H, strip_leds: [u16; 2], onboard: &'static [OnboardLed]) -> Result<Self> {
+    pub(crate) fn open(hid: H, strip_leds: [u16; 2], onboard: &'static [OnboardLed]) -> Result<Self> {
         let strips = strip_leds.map(|n| usize::from(n.min(MAX_STRIP_LEDS)));
         let mut dev = Self {
             hid,
-            name: String::new(),
-            info: ControllerInfo::UNKNOWN,
+            strip_order: [ByteOrder::GRB; 2],
             zones: Vec::new(),
             strips,
             onboard,
@@ -160,8 +138,7 @@ impl<H: Hid> Fusion2<H> {
         dev.command(&[CMD_INFO, 0x00])?;
         let mut buf = [0u8; PACKET_LEN];
         let n = dev.hid.get_feature(REPORT_ID, &mut buf)?;
-        dev.info = ControllerInfo::parse(&buf[..n])?;
-        dev.name = "Gigabyte RGB Fusion 2".to_owned();
+        dev.strip_order = parse_strip_orders(&buf[..n])?;
 
         // Clear stored onboard effects so only what we draw is shown.
         for reg in REG_EFFECT_FIRST..=REG_EFFECT_LAST {
@@ -186,8 +163,13 @@ impl<H: Hid> Fusion2<H> {
         Ok(dev)
     }
 
-    pub fn info(&self) -> &ControllerInfo {
-        &self.info
+    /// The only path to the device: refuses the flash/calibration commands.
+    fn send(&mut self) -> Result<()> {
+        // 0x33 writes calibration and 0x5E saves to flash: they must never be sent.
+        if matches!(self.pkt[1], 0x33 | 0x5E) {
+            return Err(Error::Forbidden(format!("Fusion2: command {:#04x} writes flash/calibration", self.pkt[1])));
+        }
+        self.hid.send_feature(&self.pkt)
     }
 
     /// Sends `[0xCC, bytes…]` as a 64-byte feature report.
@@ -195,11 +177,11 @@ impl<H: Hid> Fusion2<H> {
         self.pkt = [0; PACKET_LEN];
         self.pkt[0] = REPORT_ID;
         self.pkt[1..=bytes.len()].copy_from_slice(bytes);
-        self.hid.send_feature(&self.pkt)
+        self.send()
     }
 
     fn write_strip(&mut self, header: usize, colors: &[Rgb], offset: usize) -> Result<()> {
-        let order = self.info.strip_order[header];
+        let order = self.strip_order[header];
         for (chunk_idx, chunk) in colors.chunks(LEDS_PER_PACKET).enumerate() {
             let start = offset + chunk_idx * LEDS_PER_PACKET;
             if !self.cache.changed_at(start, chunk) {
@@ -214,7 +196,7 @@ impl<H: Hid> Fusion2<H> {
             for (slot, &c) in self.pkt[5..].as_chunks_mut::<3>().0.iter_mut().zip(chunk) {
                 order.put(slot, c);
             }
-            self.hid.send_feature(&self.pkt)?;
+            self.send()?;
         }
         Ok(())
     }
@@ -235,7 +217,7 @@ impl<H: Hid> Fusion2<H> {
             self.pkt[14] = c.b;
             self.pkt[15] = c.g;
             self.pkt[16] = c.r;
-            self.hid.send_feature(&self.pkt)?;
+            self.send()?;
             mask |= zone;
         }
         if mask != 0 {
@@ -248,7 +230,7 @@ impl<H: Hid> Fusion2<H> {
 
 impl<H: Hid> Device for Fusion2<H> {
     fn name(&self) -> &str {
-        &self.name
+        "Gigabyte RGB Fusion 2"
     }
 
     fn zones(&self) -> &[Zone] {
@@ -325,13 +307,20 @@ mod tests {
 
     #[test]
     fn parses_info_and_byte_orders() {
-        let i = ControllerInfo::parse(&info_report()).unwrap();
-        assert_eq!(i.product, "IT57");
-        assert_eq!(i.firmware, [2, 0, 8, 1]);
-        assert_eq!(i.chip_id, 0xDEAD_BEEF);
-        assert_eq!(i.strip_order, [ByteOrder::GRB, ByteOrder { r: 0, g: 1, b: 2 }]);
+        let order = parse_strip_orders(&info_report()).unwrap();
+        assert_eq!(order, [ByteOrder::GRB, ByteOrder { r: 0, g: 1, b: 2 }]);
         assert_eq!(ByteOrder::from_calibration(0), None);
         assert_eq!(ByteOrder::from_calibration(0x0100_0102), None);
+    }
+
+    #[test]
+    fn send_refuses_flash_and_calibration_commands() {
+        let mut d = open([0, 0]);
+        let before = d.hid.features.len();
+        for cmd in [0x33u8, 0x5E] {
+            assert!(matches!(d.command(&[cmd, 0]), Err(Error::Forbidden(_))));
+        }
+        assert_eq!(d.hid.features.len(), before);
     }
 
     #[test]
