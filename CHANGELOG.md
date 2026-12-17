@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-18
+
 ### Added
 - One-line install or update from PowerShell, `scripts/get.ps1`: downloads the latest `Glint-Setup.exe`, checks its SHA-256 against the release, clears the Internet mark and opens it. AI agents are pointed to it by `CLAUDE.md`.
 - `CODE_SIGNING.md`: the code signing policy (free signing requested from the SignPath Foundation).
@@ -64,5 +66,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   - Logitech G502 HERO;
   - SteelSeries Apex Pro TKL Gen 3.
 
-[Unreleased]: https://github.com/akeusel/glint/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/akeusel/glint/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/akeusel/glint/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/akeusel/glint/releases/tag/v1.0.0
