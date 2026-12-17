@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 glint-core.workspace = true
 glint-win.workspace = true
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 slint = { version = "1.19", default-features = false, features = [
     "std",
     "compat-1-2",
@@ -27,7 +27,7 @@ slint = { version = "1.19", default-features = false, features = [
 
 [build-dependencies]
 glint-build.workspace = true
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 slint-build = "1.19"
 
 [target.'cfg(windows)'.dependencies.windows-sys]

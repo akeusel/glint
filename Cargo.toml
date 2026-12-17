@@ -18,8 +18,8 @@ glint-smbus = { path = "crates/glint-smbus" }
 glint-build = { path = "crates/glint-build" }
 glint-win = { path = "crates/glint-win" }
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
-windows-sys = "0.59"
+toml = "1.2"
+windows-sys = "0.61"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
