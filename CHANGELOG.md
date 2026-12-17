@@ -2,6 +2,15 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- One-line install or update from PowerShell, `scripts/get.ps1`: downloads the latest `Glint-Setup.exe`, checks its SHA-256 against the release, clears the Internet mark and opens it. AI agents are pointed to it by `CLAUDE.md`.
+- `CODE_SIGNING.md`: the code signing policy (free signing requested from the SignPath Foundation).
+
+### Changed
+- The repository is public.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

@@ -11,6 +11,7 @@ Glint drives lighting hardware, so it mainly protects two things: the machine's 
 | Component | Privileges | Attack surface | Mitigations |
 |---|---|---|---|
 | `glint.exe` (tray + settings) | user | `config.toml`, `WM_COPYDATA` from the user's own processes | Strict TOML parsing, size limit (1 MiB), every value clamped. No network code at all. |
+| `Glint-Setup.exe` | user, plus one optional UAC prompt | none (its payload is compiled in; flags only) | Installs per user from known folders. The elevated mode (`--install-ram-service`) has no window and no input but its own payload; it checks the PawnIO module's pinned SHA-256 before installing the service in `Program Files`. `scripts/get.ps1` refuses an installer whose SHA-256 differs from the release's. |
 | `uninstall.exe` | user, plus one optional UAC prompt | none (no input except two flags) | Paths come from the shell's known folders, never from environment variables. The elevated part takes no path and only removes the `GlintRam` service. |
 | `glint-ramd.exe` (`GlintRam` service) | SYSTEM | local pipe `\\.\pipe\Glint.Ram` | See below. |
 
